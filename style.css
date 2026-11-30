@@ -1,9 +1,9 @@
 :root {
   --bg: #faf8f4; --panel: #fff; --ink: #2a2620; --muted: #7a7366; --line: #e4dfd5;
-  --stripe: #f6f2ea; --accent: #b7791f; --accent-ink: #fff; --danger: #b3261e; --ok: #2f7d4f;
+  --stripe: #f6f2ea; --accent: #b7791f; --accent-ink: #fff; --calc: #4a4745; --danger: #b3261e; --ok: #2f7d4f;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1b1915; --panel: #25221d; --ink: #ece7dd; --muted: #a39b8b; --line: #3a362e; --stripe: #2d2a24;
+  :root { --bg: #1b1915; --panel: #25221d; --ink: #ece7dd; --muted: #a39b8b; --line: #3a362e; --stripe: #2d2a24; --calc: #a09c96;
           --accent: #d9a441; --accent-ink: #1b1915; --danger: #f2877f; --ok: #6fcf97; }
 }
 * { box-sizing: border-box; }
@@ -214,3 +214,23 @@ td.wrap { white-space: normal; min-width: 260px; font-size: 13px; }
 .filebox input[type=file] { width: auto; flex: 1 1 160px; }
 @media (max-width: 700px) { tbody tr:nth-child(even) > :first-child { background: var(--stripe); } }
 nav a:hover:not(.on) { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.recipehead { margin: 26px 0 8px; } .recipehead h3 { margin: 0; } .recipehead .sp { flex: 1; }
+.calcfor { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.calcfor input { width: 90px; }
+input[readonly] { opacity: .6; }
+.pickers label.f { margin-bottom: 8px; }
+.countbox { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.countbox label.f { flex: 1 1 160px; }
+
+.period { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 10px; }
+.period label.f { flex: 1 1 150px; }
+.period a { padding: 8px 0; }
+.reportgrid .card + .card { margin-top: 16px; }
+.vatbox { display: flex; align-items: center; gap: 6px; padding: 7px 0; white-space: nowrap; }
+.vatbox input[type=number] { width: 72px; padding-top: 3px; padding-bottom: 3px; }
+tr.editcount input { min-width: 90px; }
+/* totals worked out from the parts, not typed in */
+.calc, .calctotal { color: var(--calc); }
+.supplierbox { display: flex; flex-wrap: wrap; gap: 8px; }
+.supplierbox select { flex: 1; min-width: 0; }
+.supplierbox input { flex-basis: 100%; }

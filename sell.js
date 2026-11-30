@@ -11,8 +11,10 @@ function presetRange(name) {
   const t = parisToday(), monday = addDays(t, -((new Date(t + 'T00:00:00Z').getUTCDay() + 6) % 7));
   const first = t.slice(0, 8) + '01', prevLast = addDays(first, -1), prevFirst = prevLast.slice(0, 8) + '01';
   return { today: [t, t], yesterday: [addDays(t, -1), addDays(t, -1)], thisweek: [monday, t], lastweek: [addDays(monday, -7), addDays(monday, -1)],
-    thismonth: [first, t], lastmonth: [prevFirst, prevLast], last7: [addDays(t, -6), t], last30: [addDays(t, -29), t], thisyear: [t.slice(0, 4) + '-01-01', t] }[name] || null;
+    thismonth: [first, t], lastmonth: [prevFirst, prevLast], last7: [addDays(t, -6), t], last30: [addDays(t, -29), t], thisyear: [t.slice(0, 4) + '-01-01', t],
+    all: [ALL_TIME, t] }[name] || null;
 }
+const ALL_TIME = '2000-01-01'; // before the first sale
 const round2 = n => Math.round(n * 100) / 100;
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + '00000000';
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -61,16 +63,27 @@ function makeSell() {
   const persist = () => lsSet(STORE, JSON.stringify(orders.filter(o => o.state !== 'ok')));
 
   // ----- add item -----
-  const skuSel = h('select', { onchange: () => refreshProduct() });
+  const pickers = h('div', { class: 'pickers' }); // one dropdown per category; choosing in one clears the others
+  let picked = '';
+  function drawPickers() {
+    const groups = new Map();
+    for (const s of skus) { const c = s.category || 'Other'; if (!groups.has(c)) groups.set(c, []); groups.get(c).push(s); }
+    if (!find(picked)) picked = '';
+    pickers.replaceChildren(...[...groups].map(([category, list]) => {
+      const el = h('select', { onchange: () => { picked = el.value; pickers.querySelectorAll('select').forEach(o => { if (o !== el) o.value = ''; }); say(addMsg, ''); refreshProduct(); } },
+        opt('', 'Choose…'), list.map(s => opt(s.sku, skuLabel(s), s.sku === picked)));
+      return fieldRow({ l: category }, el);
+    }));
+  }
   const stockHint = h('div', { class: 'hint' });
   const qty = h('input', { type: 'number', min: 1, step: 1, value: 1, inputmode: 'numeric' });
   const price = h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', placeholder: 'catalogue price' });
   const gift = h('input', { type: 'checkbox', onchange: () => { price.disabled = gift.checked; refreshProduct(); } });
   const addMsg = msgEl();
-  const current = () => find(skuSel.value);
+  const current = () => find(picked);
   function refreshProduct() {
     const s = current();
-    if (!s) return;
+    if (!s) { price.value = ''; stockHint.textContent = ''; return; }
     price.value = gift.checked || s.price == null ? '' : s.price;
     const n = shown(s.sku), low = n <= s.low_stock_at;
     stockHint.textContent = `In stock: ${n}${low ? ' (low)' : ''}`;
@@ -79,7 +92,7 @@ function makeSell() {
   function addToCart() {
     const s = current();
     say(addMsg, '');
-    if (!s) return;
+    if (!s) return say(addMsg, 'Choose a product.', 'err');
     const q = Number(qty.value);
     if (!Number.isInteger(q) || q < 1) return say(addMsg, 'Quantity must be a whole number.', 'err');
     const isGift = gift.checked, p = isGift || price.value === '' ? null : Number(price.value);
@@ -236,7 +249,7 @@ function makeSell() {
 
   const el = h('div', { class: 'sellgrid' },
     h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Add item'),
-      fieldRow({ l: 'Product' }, skuSel), stockHint,
+      pickers, stockHint,
       h('div', { class: 'grid two' },
         fieldRow({ l: 'Quantity' }, h('div', { class: 'qty' },
           h('button', { type: 'button', 'aria-label': 'Less', onclick: () => { qty.value = Math.max(1, (Number(qty.value) || 1) - 1); } }, '−'), qty,
@@ -248,9 +261,7 @@ function makeSell() {
 
   return { el, setSkus(list) {
     skus = list; serverStock = Object.fromEntries(list.map(s => [s.sku, s.on_hand]));
-    const keep = skuSel.value;
-    skuSel.replaceChildren(...list.map(s => opt(s.sku, skuLabel(s), s.sku === keep)));
-    refreshProduct(); renderCart(); renderOrders(); pump();
+    drawPickers(); refreshProduct(); renderCart(); renderOrders(); pump();
   } };
 }
 
@@ -259,7 +270,7 @@ async function reportPage() {
   let last = null;
   const preset = h('select', { onchange: () => { if (preset.value !== 'custom') { applyPreset(); run(); } } },
     [['today', 'Today'], ['yesterday', 'Yesterday'], ['thisweek', 'This week (Mon–now)'], ['lastweek', 'Last week'], ['thismonth', 'This month'],
-      ['lastmonth', 'Last month'], ['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['thisyear', 'This year'], ['custom', 'Custom']].map(([v, t]) => opt(v, t)));
+      ['lastmonth', 'Last month'], ['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['thisyear', 'This year'], ['all', 'All time'], ['custom', 'Custom']].map(([v, t]) => opt(v, t)));
   const mk = type => h('input', { type, oninput: () => { preset.value = 'custom'; } });
   const [from, to, fromT, toT] = [mk('date'), mk('date'), mk('time'), mk('time')];
   const out = h('div'), msg = msgEl();
@@ -267,20 +278,33 @@ async function reportPage() {
   async function run() {
     say(msg, 'Loading…');
     try {
-      last = await api('/saulaya/sell/report', { method: 'POST', body: { from: from.value, to: to.value, from_time: fromT.value, to_time: toT.value } });
-      say(msg, ''); render(last);
+      const [report, bought] = await Promise.all([
+        api('/saulaya/sell/report', { method: 'POST', body: { from: from.value, to: to.value, from_time: fromT.value, to_time: toT.value } }),
+        isEditor() ? purchaseList() : null]); // analysts have no access to purchases
+      last = report; say(msg, ''); render(last, bought);
     } catch (e) { say(msg, e.message, 'err'); }
   }
   const grid = (head, rows) => h('div', { class: 'tw', style: 'margin-top:6px' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),
     h('tbody', {}, rows.map(r => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, String(c))))))));
-  function render(r) {
+  // Money in against money out for the same dates, then the purchases themselves.
+  function spending(r, bought) {
+    const all = r.from === ALL_TIME, list = bought.filter(p => all || inPeriod(p.purchased_on, r.from, r.to));
+    const spent = sumTotals(list), left = round2(r.summary.net - spent);
+    return [h('h3', { style: 'margin-top:0' }, 'Sales against spending'),
+      h('div', { class: 'stats' }, tile('Sales (net)', eur.format(r.summary.net)), tile('Spent on purchases', eur.format(spent)),
+        tile(left < 0 ? 'Still to earn back' : 'Ahead by', eur.format(Math.abs(left)), left < 0 ? 'bad' : 'strong')),
+      h('p', { class: 'hint' }, 'Sales minus everything bought in these dates, including stock not yet used. Labour is not counted.'
+        + (r.mode === 'time_entered' ? ' Purchases are matched by date only.' : '')),
+      h('details', { open: list.length > 0 && list.length <= 10 }, h('summary', {}, `Purchases (${list.length})`),
+        list.length ? table(list, p => `#/purchases/${p.id}`, { hide: ['id', 'shipping_fee'] }) : h('p', { class: 'muted' }, 'No purchases in this period.'))];
+  }
+  function render(r, bought) {
     const s = r.summary, notes = [];
     if (r.mode === 'time_entered') notes.push('Matched by time entered, not sale date.');
     if (s.unpriced_lines) notes.push(`${s.unpriced_lines} line(s) have no price: counted in units, not in revenue.`);
     if (r.truncated) notes.push('Very large period: the CSV holds the first 20,000 lines only.');
-    const tile = (l, v) => h('div', { class: 'stat' }, h('span', {}, l), h('b', {}, v));
-    out.replaceChildren(h('div', { class: 'card' },
-      h('h3', { style: 'margin-top:0' }, r.from + (r.to !== r.from ? ' → ' + r.to : '') + (r.from_time || r.to_time ? ` (${r.from_time || '00:00'}–${r.to_time || '23:59'})` : '')),
+    out.replaceChildren(...[bought ? h('div', { class: 'card' }, spending(r, bought)) : '', h('div', { class: 'card' },
+      h('h3', { style: 'margin-top:0' }, (r.from === ALL_TIME ? 'All time → ' + r.to : r.from + (r.to !== r.from ? ' → ' + r.to : '')) + (r.from_time || r.to_time ? ` (${r.from_time || '00:00'}–${r.to_time || '23:59'})` : '')),
       h('div', { class: 'stats' }, tile('Net revenue', eur.format(s.net)), tile('Orders', s.orders), tile('Units', s.units), tile('Average order', eur.format(s.avg_order)),
         tile('Before discounts', eur.format(s.gross)), tile('Discounts given', eur.format(s.discount)), s.gifted_units == null ? '' : tile('Gifted units', s.gifted_units)),
       notes.map(n => h('p', { class: 'hint' }, n)),
@@ -288,7 +312,7 @@ async function reportPage() {
         h('h3', {}, 'By product'), grid(['Product', 'Units', 'Net'], r.by_product.map(p => [`${p.name} (${p.size})`, p.units, eur.format(p.net)])),
         h('h3', {}, 'By channel'), grid(['Channel', 'Orders', 'Net'], r.by_channel.map(c => [c.channel, c.orders, eur.format(c.net)])),
         h('h3', {}, 'By day'), grid(['Day', 'Orders', 'Net'], r.by_day.map(d => [d.day, d.orders, eur.format(d.net)])),
-        h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))]));
+        h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))])].filter(Boolean));
   }
   applyPreset();
   const form = h('div', { class: 'card' }, fieldRow({ l: 'Period' }, preset),

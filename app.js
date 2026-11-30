@@ -34,9 +34,9 @@ function cell(c, v, row) {
 }
 
 // an amount kept in g / ml / units, shown in the ingredient's own unit (kg, l)
-const amt = (base, unit) => { const n = Number(base), r = x => Math.round(x * 10) / 10;
-  return base == null ? '' : unit === 'kg' || unit === 'g' ? (Math.abs(n) >= 1000 ? r(n / 1000) + ' kg' : r(n) + ' g')
-    : unit === 'l' || unit === 'ml' ? (Math.abs(n) >= 1000 ? r(n / 1000) + ' l' : r(n) + ' ml') : r(n) + (unit ? ' ' + unit : ''); };
+const amt = (base, unit) => { const n = Number(base), r = x => Math.round(x * 10) / 10, big = x => Math.round(x) / 1000; // kg and l to the gram / ml
+  return base == null ? '' : unit === 'kg' || unit === 'g' ? (Math.abs(n) >= 1000 ? big(n) + ' kg' : r(n) + ' g')
+    : unit === 'l' || unit === 'ml' ? (Math.abs(n) >= 1000 ? big(n) + ' l' : r(n) + ' ml') : r(n) + (unit ? ' ' + unit : ''); };
 // a bare domain gets https://; anything else that is not http(s) is no link
 const webUrl = u => { u = (u || '').trim(); return /^https?:\/\//i.test(u) ? u : /^[^\s/:]+\.[^\s]+$/.test(u) ? 'https://' + u : ''; };
 const tile = (label, value, cls = '') => h('div', { class: 'stat ' + cls }, h('span', {}, label), h('b', {}, value));
@@ -94,14 +94,72 @@ function logout(why) { store.removeItem('at'); store.removeItem('rt'); sessionSt
 const LANGS = ['en', 'fr', 'lt'], LANG_NAMES = { en: 'English', fr: 'French', lt: 'Lithuanian' };
 // A field marked i18n becomes one input per language; the language picker shows one at a time.
 const expand = fields => fields.flatMap(fl => fl.i18n ? LANGS.map(lang => ({ ...fl, k: fl.i18n + lang, lang, i18n: null })) : [fl]);
-// f(key, type, extras): types text (default) | area | n | d | dt | b | sel (opts) | ref (ref:[table,valueKey,labelKey], num)
+// f(key, type, extras): types text (default) | area | n | d | dt | b | sel (opts, required) | ref (ref:[table,valueKey,labelKey], num) | supplier
 const f = (k, t = 'text', o = {}) => ({ k, t, ...o });
 const sel = (k, opts, o) => f(k, 'sel', { opts, ...o });
 const skuRef = f('sku', 'ref', { ref: ['skus', 'sku', 'sku'], l: 'sku' });
 // dropdown over the ingredients table; default shows ingredients only, {} shows everything (purchases)
 const ingRef = (k, l, filter = { kind: 'ingredient' }, blank = '') => f(k, 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l, filter, blank });
-const containerRef = f('jar_ingredient_id', 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l: 'container type', filter: { kind: 'packaging', packaging_kind: 'container' } });
+const containerRef = f('jar_ingredient_id', 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l: 'container type', filter: { kind: 'packaging', packaging_kind: ['container', 'resealable bag', 'cup'] } });
 const labelRef = (k, l, blank) => f(k, 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l, filter: { kind: 'packaging', packaging_kind: 'label' }, blank });
+// the stock figure goes right after the name
+async function withStock(rows) {
+  const st = Object.fromEntries((await view('ingredient_stock')).map(s => [s.id, s]));
+  rows.forEach(r => { const s = st[r.id], { id, name, ...rest } = r;
+    Object.keys(r).forEach(k => delete r[k]); Object.assign(r, { id, name, in_stock: '' }, rest);
+    if (r.pack_size != null && r.pack_unit) r.pack_size = `${fmt(r.pack_size)} ${r.pack_unit}`;
+    r.in_stock = s ? amt(s.on_hand_base, s.unit) + (s.is_low ? ' · low' : '') : ''; });
+}
+// A contact row shows what its type needs: the right keyboard and link, and a file box for catalogues.
+function contactRow([type, , value, file]) {
+  const link = h('a', { class: 'btn', target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗');
+  const sync = () => {
+    const t = type.value, v = value.value.trim();
+    value.type = t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'text';
+    value.placeholder = { website: 'web address', email: 'email address', phone: 'phone number', catalogue: 'link to the catalogue, or upload it', address: 'address' }[t] || '';
+    const to = !v ? '' : t === 'email' ? 'mailto:' + v : t === 'phone' ? 'tel:' + v.replace(/[^+\d]/g, '') : t === 'address' ? '' : webUrl(v);
+    link.hidden = !to; if (to) link.href = to;
+    file.closest('label').hidden = !['catalogue', 'other'].includes(t) && !file.value;
+  };
+  type.addEventListener('input', sync); value.addEventListener('input', sync);
+  value.after(link); sync();
+}
+async function supplierSummary(rows) {
+  const [details, ings, buys] = await Promise.all([api('/items/supplier_details?limit=-1&sort=id&fields=supplier_id,type,value'),
+    api('/items/ingredients?limit=-1&fields=supplier'), api('/items/purchases?limit=-1&fields=supplier')]);
+  rows.forEach(r => {
+    r.contact = details.filter(d => d.supplier_id === r.id && d.value).map(d => d.value).join(' · ');
+    r.main_supplier_of = ings.filter(i => i.supplier === r.name).length;
+    r.purchases = buys.filter(p => p.supplier === r.name).length;
+  });
+}
+async function supplierInUse({ name }) {
+  const q = `limit=1&fields=id&filter[supplier][_eq]=${encodeURIComponent(name)}`;
+  const used = (await Promise.all([api(`/items/ingredients?${q}`), api(`/items/purchases?${q}`)])).some(r => r.length);
+  return used ? `${name} is still the supplier of an ingredient, supply or purchase. Change those first.` : '';
+}
+// What is tied to a supplier: items it is the main supplier of or that were bought from it, and the purchases.
+async function supplierLinks({ id, val }) {
+  const el = h('div'), name = val('name');
+  if (id === 'new') return { el, run: () => {} };
+  const q = `filter[supplier][_eq]=${encodeURIComponent(name)}`;
+  const [ings, buys] = await Promise.all([api('/items/ingredients?limit=-1&sort=name&fields=id,name,kind,supplier'),
+    api(`/items/purchases?limit=-1&sort=-purchased_on,-id&${q}&fields=id,purchased_on,description,total,shipping_fee`)]);
+  const lines = buys.length ? await api(`/items/purchase_lines?limit=-1&fields=ingredient_id&filter[purchase_id][_in]=${buys.map(p => p.id).join(',')}`) : [];
+  await purchaseTotals(buys);
+  const bought = new Set(lines.map(l => l.ingredient_id)), items = ings.filter(i => i.supplier === name || bought.has(i.id));
+  el.append(h('h3', {}, `Ingredients and supplies (${items.length})`), items.length ? h('ul', {}, items.map(i => h('li', {},
+    h('a', { href: `#/${i.kind === 'packaging' ? 'supplies' : 'ingredients'}/${i.id}` }, `${i.name} ↗`), i.supplier === name ? ' · main supplier' : '')))
+    : h('p', { class: 'muted' }, 'None yet.'),
+    h('h3', {}, `Purchases (${buys.length})`, buys.length ? h('small', {}, ` total spent ${eur.format(sumTotals(buys))}`) : ''),
+    table(buys.map(p => { const row = { id: p.id, purchased_on: p.purchased_on, description: p.description, total: p.total };
+      if (p._computed) Object.defineProperty(row, '_computed', { value: p._computed }); return row; }), r => `#/purchases/${r.id}`));
+  return { el, run: () => {} };
+}
+// optional VAT on a bought item: prices are typed without it; unticked = none
+const vatField = f('vat_pct', 'vat', { l: 'VAT', num: true });
+const VAT_DEFAULT = 20;
+const withVat = (amount, pct) => Number(amount) * (100 + (Number(pct) || 0)) / 100;
 const STATUS = ['live', 'draft', 'discontinued']; // discontinued: no longer made; sold off while stock lasts
 
 const TABLES = {
@@ -117,16 +175,18 @@ const TABLES = {
   },
   purchases: {
     title: 'Purchases', pk: 'id', sort: '-id',
-    list: ['id', 'purchased_on', 'supplier', 'description', 'total'],
-    fields: [f('purchased_on', 'd'), f('supplier'), f('description'), f('total', 'n', { unit: '€' }),
+    list: ['id', 'purchased_on', 'supplier', 'description', 'total', 'shipping_fee'], hide: ['shipping_fee'],
+    enrich: purchaseTotals, live: purchaseLive, // a blank total shows the sum of its parts, in grey
+    period: 'purchased_on', // the list filters by this date and adds up what is shown
+    fields: [f('purchased_on', 'd'), f('supplier', 'supplier'), f('description'), f('total', 'n', { unit: '€', hint: 'leave blank to use the sum of the lines, extras and shipping' }),
       f('shipping_fee', 'n', { unit: '€', hint: 'optional' }), f('invoice_url', 'text', { l: 'invoice link', openUrl: true, hint: 'optional' }), f('invoice_file', 'file', { l: 'invoice file', hint: 'optional: PDF or photo' })],
     deleteWarn: 'The ingredients it added leave the stock again. Ingredient prices stay as they are.',
     kids: [
-      { table: 'purchase_lines', fk: 'purchase_id', title: 'Ingredients', add: '+ Add Ingredient Line', prefill: true,
-        fields: [ingRef('ingredient_id', 'ingredient', {}), f('packs', 'n', { l: 'packs bought' }), f('pack_size', 'n', { hint: 'size of one pack' }),
-          sel('pack_unit', ['kg', 'g', 'l', 'ml', 'unit']), f('pack_price', 'n', { l: 'price per pack', unit: '€' })] },
+      { table: 'purchase_lines', fk: 'purchase_id', title: 'Ingredients and supplies', add: '+ Add Ingredient or Supply', prefill: true,
+        fields: [{ ...ingRef('ingredient_id', 'item', {}), groups: { ingredient: 'Ingredients', packaging: 'Supplies' } }, f('packs', 'n', { l: 'packs bought' }), f('pack_size', 'n', { hint: 'size of one pack' }),
+          sel('pack_unit', ['kg', 'g', 'l', 'ml', 'unit']), f('pack_price', 'n', { l: 'price per pack', unit: '€' }), vatField] },
       { table: 'purchase_extras', fk: 'purchase_id', title: 'Other items', add: '+ Add Non-Ingredient Line', need: 0,
-        fields: [f('description', 'text', { l: 'what was bought', hint: 'e.g. website domain, cups' }), f('amount', 'n', { unit: '€' })] }],
+        fields: [f('description', 'text', { l: 'what was bought', hint: 'e.g. website domain, cups' }), f('amount', 'n', { unit: '€' }), vatField] }],
   },
   adjustments: {
     title: 'Adjustments', pk: 'id', sort: '-adjusted_at',
@@ -137,15 +197,12 @@ const TABLES = {
   recipes: {
     title: 'Recipes', pk: 'sku', sort: 'sku',
     list: ['sku', 'units_per_batch', 'labour_minutes_per_batch', 'labels_per_unit'],
-    fields: [skuRef, f('ratios_from', 'ref', { ref: ['recipes', 'sku', 'sku'], filter: { ratios_from: null }, l: 'same ratios as', blank: 'own ingredient lines', hint: 'e.g. the 220g jar uses the 110g recipe' }),
-      f('scale_pct', 'n', { l: 'size vs original', unit: '%', hint: '50 = half, 200 = twice', showIf: ['ratios_from', '*'], offValue: 100 }),
-      f('units_per_batch', 'n', { l: 'units per batch', hint: 'a unit is a jar or a pack' }), containerRef,
+    fields: [skuRef, f('units_per_batch', 'n', { l: 'units per batch', hint: 'a unit is a jar or a pack' }), containerRef,
+      f('lid_ingredient_id', 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l: 'lid (optional)', filter: { kind: 'packaging', packaging_kind: 'lid' }, blank: 'no separate lid',
+        hint: 'only if bought separately from the container; add it under Supplies as type "lid"' }),
       labelRef('label_ingredient_id', 'label type', 'category default'),
-      f('labels_per_unit', 'n', { l: 'labels per unit' }), f('labour_minutes_per_batch', 'n'), f('batch_weight_g', 'n', { hint: 'optional, overrides the sum of the lines', showIf: ['ratios_from', ''] }),
-      f('notes', 'area', { l: 'notes for making' })],
-    live: recipeLive, defaults: () => ({ scale_pct: 100 }),
-    kids: [{ table: 'recipe_lines', fk: 'sku', title: 'Ingredient lines (per batch)', link: 'ingredients', unless: 'ratios_from', calc: true,
-      fields: [ingRef('ingredient_id', 'ingredient'), f('grams', 'n', { l: 'grams (or ml)', unit: 'g' }), f('drops', 'n')] }],
+      f('labels_per_unit', 'n', { l: 'labels per unit' }), f('labour_minutes_per_batch', 'n'), f('notes', 'area', { l: 'notes for making' })],
+    live: recipeLive, // the ingredients themselves belong to the product
   },
   stock_batches: {
     title: 'Batches', pk: 'id', sort: '-made_at,-id',
@@ -165,28 +222,45 @@ const TABLES = {
     title: 'Products', pk: 'id', sort: 'sort_order,id', order: 'sort_order', image: 'image_url',
     list: ['id', 'category_id', 'status', 'sort_order'], enrich: productNames,
     fields: [f('id'), f('category_id', 'ref', { ref: ['categories', 'id', 'id'] }), sel('status', STATUS), f('image_url')],
-    defaults: () => ({ status: 'draft' }), panel: productIngredients,
+    defaults: () => ({ status: 'draft' }), recipe: productRecipe,
     kids: [
       { table: 'product_translations', fk: 'product_id', title: 'Translations', tabs: 'lang', langs: ['en', 'fr', 'lt'],
         fields: [f('name'), f('short_description', 'area'), f('full_description', 'area'), f('usage', 'area'),
           f('benefits', 'area'), f('storage', 'area'), f('seo_title'), f('seo_description', 'area')] },
     ],
   },
+  // ingredients and supplies are two screens over one table, told apart by kind
   ingredients: {
-    title: 'Ingredients', pk: 'id', sort: 'name',
-    list: ['id', 'name', 'kind', 'packaging_kind', 'supplier', 'pack_size', 'pack_unit', 'pack_price'], hide: ['id', 'packaging_kind', 'pack_unit'],
-    enrich: async rows => {
-      const st = Object.fromEntries((await view('ingredient_stock')).map(s => [s.id, s]));
-      rows.forEach(r => { const s = st[r.id];
-        if (r.packaging_kind) r.kind += ' · ' + r.packaging_kind; r.pack_size = r.pack_size == null ? null : `${fmt(r.pack_size)} ${r.pack_unit || ''}`;
-        r.in_stock = s ? amt(s.on_hand_base, s.unit) + (s.is_low ? ' · low' : '') : ''; });
-    },
-    defaults: () => ({ kind: 'ingredient' }),
-    fields: [f('name'), sel('kind', ['ingredient', 'packaging']), sel('packaging_kind', ['container', 'label', 'other'], { showIf: ['kind', 'packaging'] }),
-      f('organic', 'b'), f('supplier'), f('pack_size', 'n'), sel('pack_unit', ['kg', 'g', 'l', 'ml', 'unit']),
-      f('pack_price', 'n', { unit: '€' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
+    title: 'Ingredients', pk: 'id', sort: 'name', panel: async id => [await ingredientUse(id), await ingredientStock(id)],
+    intro: 'In stock = bought on purchases − used in batches ± stock counts. Open an ingredient to see where its figure comes from, or to enter a count.',
+    where: { kind: 'ingredient' }, fixed: { kind: 'ingredient' },
+    list: ['id', 'name', 'supplier', 'pack_size', 'pack_unit', 'pack_price'], hide: ['id', 'pack_unit'],
+    enrich: withStock,
+    fields: [f('name'), f('organic', 'b'), f('supplier', 'supplier'), f('pack_size', 'n', { hint: 'one pack as you buy it, not your stock' }), sel('pack_unit', ['kg', 'g', 'l', 'ml', 'unit']),
+      f('pack_price', 'n', { unit: '€', hint: 'price of one pack, VAT included if the purchase added it' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
     kids: [{ table: 'ingredient_translations', fk: 'ingredient_id', title: 'Display names on the label', tabs: 'lang',
       fields: [f('name', 'text', { l: 'display name' })] }],
+  },
+  supplies: {
+    title: 'Supplies', collection: 'ingredients', pk: 'id', sort: 'name', panel: ingredientStock,
+    intro: 'Containers, lids, labels, tester spoons, cups and anything else counted in units. Open one to see its stock or to enter a count.',
+    where: { kind: 'packaging' }, fixed: { kind: 'packaging', pack_unit: 'unit' }, defaults: () => ({ packaging_kind: 'other' }),
+    list: ['id', 'name', 'packaging_kind', 'supplier', 'pack_size', 'pack_price'], hide: ['id'],
+    enrich: async rows => { await withStock(rows); rows.forEach(r => { r.type = r.packaging_kind; delete r.packaging_kind; r.units_per_pack = r.pack_size; delete r.pack_size; const p = r.pack_price; delete r.pack_price; r.pack_price = p; }); },
+    fields: [f('name'), sel('packaging_kind', ['container', 'label', 'lid', 'cup', 'tester', 'miscellaneous', 'resealable bag', 'other'], { l: 'type' }),
+      f('supplier', 'supplier'), f('pack_size', 'n', { l: 'units per pack', hint: 'how many come in one pack, not your stock' }),
+      f('pack_price', 'n', { l: 'price per pack', unit: '€', hint: 'VAT included if the purchase added it' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
+  },
+  suppliers: {
+    title: 'Suppliers', pk: 'id', sort: 'name', list: ['id', 'name'], hide: ['id'], enrich: supplierSummary,
+    intro: 'Open a supplier for its contacts and files, what you buy from it, and its purchases.',
+    deleteWarn: 'Only possible when no ingredient, supply or purchase uses it.',
+    fields: [f('name'), f('notes', 'area')],
+    kids: [{ table: 'supplier_details', fk: 'supplier_id', title: 'Contact and files', add: '+ Add', setup: contactRow,
+      fields: [sel('type', ['website', 'email', 'phone', 'catalogue', 'address', 'other'], { required: true }), f('label', 'text', { hint: 'optional' }),
+        f('value', 'text', { l: 'details' }), f('file', 'file')] }],
+    live: supplierLinks,
+    blocked: supplierInUse, // the database refuses too, but only an admin would see why
   },
   categories: {
     title: 'Categories', pk: 'id', sort: 'sort_order,id', order: 'sort_order',
@@ -199,9 +273,22 @@ const TABLES = {
     list: ['key', 'value'], fields: [f('key'), f('value', 'n', { unit: '€' })],
   },
 };
+// Settings list, plus the button that recalculates batch materials after a recipe is corrected
+async function settingsPage() {
+  const rebuild = async () => {
+    if (!confirm('Recalculate what every batch used from the current recipes? Purchases and stock counts are not changed.')) return;
+    try { const r = await api('/saulaya/rebuild-batches', { method: 'POST', body: {} });
+      note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}`); }
+    catch (e) { note(e.message, true); }
+  };
+  return [await listPage(TABLES.settings, 'settings'),
+    h('div', { class: 'card' }, h('h3', {}, 'Recalculate batch materials'),
+      h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Purchases and stock counts are not changed.'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
+}
 const NAV = [
   ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
-  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['costs', 'Costs']]],
+  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
   ['Catalogue', [['products', 'Products'], ['skus', 'SKUs'], ['categories', 'Categories']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
 // Admin and editor see every page. This only hides things: the API refuses what a role may not do.
@@ -212,12 +299,14 @@ const landing = () => me.role === 'clerk' ? 'sell' : 'overview';
 
 // ---------- form fields ----------
 let refCache = {};
-const refKey = fl => fl.ref[0] + JSON.stringify(fl.filter || {});
+const refKey = fl => fl.ref[0] + JSON.stringify(fl.filter || {}) + (fl.groups ? ' grouped' : '');
 async function loadRefs(fields) {
+  if (fields.some(x => x.t === 'supplier') && !refCache.suppliers) refCache.suppliers = await api('/items/suppliers?limit=-1&sort=name&fields=id,name');
   for (const fl of fields.filter(x => x.t === 'ref')) {
     const [t, val, lab] = fl.ref;
-    const q = Object.entries(fl.filter || {}).map(([c, v]) => `&filter[${c}][${v === null ? '_null' : '_eq'}]=${v === null ? 'true' : encodeURIComponent(v)}`).join('');
-    if (!refCache[refKey(fl)]) refCache[refKey(fl)] = await api(`/items/${t}?limit=-1&sort=${lab}&fields=${val},${lab}${q}`);
+    const q = Object.entries(fl.filter || {}).map(([c, v]) => Array.isArray(v) ? `&filter[${c}][_in]=${v.map(encodeURIComponent).join(',')}` // several values
+      : `&filter[${c}][${v === null ? '_null' : '_eq'}]=${v === null ? 'true' : encodeURIComponent(v)}`).join('');
+    if (!refCache[refKey(fl)]) refCache[refKey(fl)] = await api(`/items/${t}?limit=-1&sort=${lab}&fields=${val},${lab}${fl.groups ? ',kind' : ''}${q}`);
   }
 }
 function fieldInput(fl, v, ro) {
@@ -226,16 +315,47 @@ function fieldInput(fl, v, ro) {
   switch (fl.t) {
     case 'area': el = h('textarea', { rows: 3 }, v ?? ''); break;
     case 'b': el = h('input', { type: 'checkbox', checked: !!v }); break;
-    case 'sel': el = h('select', {}, blank, fl.opts.map(o => h('option', { value: o, selected: o === v }, o))); break;
+    case 'sel': el = h('select', {}, fl.required ? '' : blank, fl.opts.map(o => h('option', { value: o, selected: o === v }, o))); break;
+    case 'supplier': el = supplierBox(v); break;
     case 'ref': { const [t, val, lab] = fl.ref;
-      el = h('select', {}, blank, refCache[refKey(fl)].map(o => h('option', { value: o[val], selected: String(o[val]) === String(v) }, o[lab]))); break; }
+      const options = list => list.map(o => h('option', { value: o[val], selected: String(o[val]) === String(v) }, o[lab]));
+      el = h('select', {}, blank, fl.groups ? Object.entries(fl.groups).map(([kind, label]) => h('optgroup', { label }, options(refCache[refKey(fl)].filter(o => o.kind === kind))))
+        : options(refCache[refKey(fl)])); break; }
     case 'file': el = fileBox(v); break;
+    case 'vat': el = vatBox(v); break;
     case 'n': el = h('input', { type: 'number', step: 'any', value: v ?? '' }); break;
     case 'd': el = h('input', { type: 'date', value: v ?? '' }); break;
     case 'dt': el = h('input', { type: 'datetime-local', value: toLocal(v) }); break;
     default: el = h('input', { type: 'text', value: v ?? '' });
   }
   el.disabled = !!ro;
+  return el;
+}
+// A tick box and a percentage that read as one field: the value is '' when unticked.
+function vatBox(v) {
+  const on = h('input', { type: 'checkbox', title: 'Add VAT to this price' });
+  const pct = h('input', { type: 'number', step: 'any', min: 0, max: 100, 'aria-label': 'VAT percentage' });
+  const el = h('div', { class: 'vatbox' }, on, h('span', {}, '+ VAT'), pct, h('span', {}, '%'));
+  const show = () => { pct.disabled = !on.checked; };
+  Object.defineProperty(el, 'value', { get: () => on.checked ? pct.value : '',
+    set: x => { on.checked = x !== '' && x != null; pct.value = on.checked ? Number(x) : VAT_DEFAULT; show(); } });
+  on.addEventListener('input', show);
+  el.value = v;
+  return el;
+}
+// Pick a supplier, or "+ New supplier" and type its name: saving creates it (a database trigger). The value is the name.
+function supplierBox(v) {
+  const NEW = '\u0000new', known = refCache.suppliers;
+  const pick = h('select', { 'aria-label': 'Supplier' }, h('option', { value: '' }, ''), known.map(s => h('option', { value: s.name }, s.name)),
+    v && !known.some(s => s.name === v) ? h('option', { value: v }, v) : '', h('option', { value: NEW }, '+ New supplier'));
+  const name = h('input', { type: 'text', placeholder: 'new supplier’s name', 'aria-label': 'New supplier name' });
+  const open = h('a', { class: 'btn', onclick: e => { if (el.closest('form')?.dataset.dirty && !confirm('You have unsaved changes. Leave without saving?')) e.preventDefault(); } }, 'Open ↗');
+  const el = h('div', { class: 'supplierbox' }, pick, open, name);
+  const show = () => { const fresh = pick.value === NEW, s = known.find(x => x.name === pick.value);
+    name.hidden = !fresh; name.required = fresh; open.hidden = !s; if (s) open.href = `#/suppliers/${s.id}`; };
+  Object.defineProperty(el, 'value', { get: () => pick.value === NEW ? name.value.trim() : pick.value, set: x => { pick.value = x ?? ''; show(); } });
+  pick.addEventListener('input', () => { show(); if (pick.value === NEW) name.focus(); });
+  pick.value = v ?? ''; show();
   return el;
 }
 // An uploaded file (Directus /files): the box holds the file's id as its value, so it reads like any field.
@@ -302,7 +422,7 @@ function table(rows, href, { hide = [], drag = false } = {}) {
   const body = h('tbody', {}, rows.map((r, i) => {
     const tr = h('tr', href ? { class: 'click', onclick: () => { location.hash = href(r); } } : {},
       drag ? h('td', { class: 'grip', title: 'Drag to reorder', onclick: e => e.stopPropagation() }, '⋮⋮') : '',
-      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : ''), title: cell(c, r[c], r) }, cell(c, r[c], r))));
+      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : '') + (r._computed?.has(c) ? ' calc' : ''), title: cell(c, r[c], r) }, cell(c, r[c], r))));
     tr._row = r; tr._i = i;
     return tr;
   }));
@@ -335,7 +455,9 @@ async function categoryNames(rows) {
   rows.forEach(r => { r.name = en[r.id] ?? ''; });
 }
 async function listPage(cfg, table_) {
-  const rows = await api(`/items/${table_}?limit=500&sort=${cfg.sort}&fields=${cfg.list.join(',')}`);
+  const coll = cfg.collection || table_; // table_ is the page, coll the API collection
+  const where = Object.entries(cfg.where || {}).map(([k, v]) => `&filter[${k}][_eq]=${v}`).join('');
+  const rows = await api(`/items/${coll}?limit=${cfg.period ? -1 : 500}&sort=${cfg.sort}&fields=${cfg.list.join(',')}${where}`); // a total needs every row
   if (cfg.enrich) await cfg.enrich(rows);
   if (cfg.totals) {
     const sums = {};
@@ -354,96 +476,296 @@ async function listPage(cfg, table_) {
       const ids = [...body.querySelectorAll('tbody tr')].map(tr => tr.dataset.pk);
       try {
         for (const [i, id] of ids.entries())
-          if (was[id] !== i + 1) { await api(`/items/${table_}/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [cfg.order]: i + 1 } }); was[id] = i + 1; }
+          if (was[id] !== i + 1) { await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [cfg.order]: i + 1 } }); was[id] = i + 1; }
         note('Order saved');
       } catch (e) { note(e.message, true); route(); }
     } });
   }
-  const search = h('input', { type: 'search', placeholder: 'Filter…', oninput: e => {
-    const q = e.target.value.toLowerCase();
-    body.querySelectorAll('tbody tr').forEach(tr => { tr.hidden = !tr.textContent.toLowerCase().includes(q); });
+  const search = h('input', { type: 'search', placeholder: 'Filter…', oninput: () => applyFilter() });
+  const date = () => h('input', { type: 'date', oninput: () => { preset.value = 'custom'; applyFilter(); } });
+  const from = date(), to = date(), totals = h('div', { class: 'stats' });
+  const preset = h('select', { onchange: () => { if (preset.value === 'custom') return;
+    [from.value, to.value] = preset.value === 'all' ? ['', ''] : presetRange(preset.value); applyFilter(); } },
+    [['all', 'All time'], ['thismonth', 'This month'], ['lastmonth', 'Last month'], ['last30', 'Last 30 days'], ['thisyear', 'This year'], ['custom', 'Custom']].map(([v, t]) => opt(v, t)));
+  function applyFilter() {
+    const q = search.value.toLowerCase(), shown = [];
+    body.querySelectorAll('tbody tr').forEach(tr => {
+      tr.hidden = !(tr.textContent.toLowerCase().includes(q) && (!cfg.period || inPeriod(tr._row[cfg.period], from.value, to.value)));
+      if (!tr.hidden) shown.push(tr._row);
+    });
     filtered = !!q; syncSorter(); // reordering a filtered or sorted list would renumber the rows wrongly
-  } });
+    if (cfg.period) totals.replaceChildren(tile('Total spent', eur.format(sumTotals(shown)), 'strong'), tile('Purchases', shown.length));
+  }
+  if (cfg.period) applyFilter();
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, cfg.title), search,
-    h('button', { class: 'primary', onclick: () => { location.hash = `#/${table_}/new`; } }, '+ New')), body];
+    h('button', { class: 'primary', onclick: () => { location.hash = `#/${table_}/new`; } }, '+ New')), cfg.intro ? h('p', { class: 'muted' }, cfg.intro) : '',
+    cfg.period ? [h('div', { class: 'card period' }, fieldRow({ l: 'Period' }, preset), fieldRow({ l: 'From' }, from), fieldRow({ l: 'Until' }, to),
+      h('a', { href: '#/report' }, 'Compare with sales in the Report ↗')), totals] : '', body];
 }
+// dates as YYYY-MM-DD; with a limit set, a row without a date is left out
+const inPeriod = (d, from, to) => (!from && !to) || (!!d && (!from || d >= from) && (!to || d <= to));
+const sumTotals = list => Math.round(list.reduce((a, r) => a + (Number(r.total) || 0), 0) * 100) / 100;
 
-// Read-only: worked out from the product's recipes. Edit the amounts in the recipe, the names in the ingredient.
-async function productIngredients(id) {
-  const [rows, skus, recipes] = await Promise.all([view('product_ingredients'),
-    api(`/items/skus?limit=-1&fields=sku&filter[product_id][_eq]=${encodeURIComponent(id)}`), api('/items/recipes?limit=-1&fields=sku')]);
-  const mine = rows.filter(r => r.product_id === id).sort((a, b) => b.share - a.share);
+// The product's ingredient recipe: read-only until "Edit recipe", saved with the page's Save button.
+const RECIPE_KID = { table: 'product_recipe_lines', fk: 'product_id', link: 'ingredients', calc: true,
+  fields: [ingRef('ingredient_id', 'ingredient'), f('amount', 'n', { l: 'reference amount', hint: 'any batch size' }), f('drops', 'n', { l: 'drops (20 = 1 ml)', hint: 'ml only' })] };
+async function productRecipe(id, isNew) {
+  await loadRefs(RECIPE_KID.fields);
+  const where = `filter[product_id][_eq]=${encodeURIComponent(id)}`;
+  const [lines, ings, product, skus, recipes] = await Promise.all([
+    isNew ? [] : api(`/items/product_recipe_lines?limit=-1&${where}`), api('/items/ingredients?limit=-1&fields=id,pack_unit'),
+    isNew ? { waste_pct: 5 } : api(`/items/products/${encodeURIComponent(id)}?fields=waste_pct`),
+    isNew ? [] : api(`/items/skus?limit=-1&fields=sku&${where}`), api('/items/recipes?limit=-1&fields=sku')]);
+  lines.sort((a, b) => b.amount - a.amount);
+  const unit = Object.fromEntries(ings.map(i => [i.id, unitFamily(i.pack_unit)]));
+  const total = lines.reduce((a, l) => a + Number(l.amount), 0), drops = lines.some(l => l.drops != null);
   const have = new Set(recipes.map(r => r.sku));
-  const list = mine.map(r => {
+
+  const waste = h('input', { type: 'number', step: 'any', min: 0, max: 99, required: true, value: Number(product.waste_pct) });
+  const box = h('div', {}, lines.map(l => kidRow(RECIPE_KID, l)));
+  const editor = h('div', {}, h('div', { class: 'card' }, h('div', { class: 'grid' }, fieldRow({ k: 'waste', unit: '%', hint: 'added to each batch’s ingredients' }, waste))),
+    h('div', { class: 'kids' }, h('div', {}, box), h('button', { type: 'button', onclick: () => box.append(kidRow(RECIPE_KID)) }, '+ Add Ingredient')));
+  const calc = e => { // while editing: drops and ml follow each other; unit and share beside each line
+    for (const r of box.children) {
+      const [pick, amount, dr] = r._els, ml = unit[pick.value] === 'ml', num = x => x === '' ? '' : Math.round(x * 1e4) / 1e4;
+      dr.closest('label').hidden = !ml; if (pick.value && !ml) dr.value = ''; // drops are a volume: no field for weighed ingredients
+      if (e?.type === 'input' && e.target === dr && dr.value !== '') amount.value = num(dr.value / DROPS_PER_ML);
+      if (e?.type === 'input' && e.target === amount && dr.value !== '') dr.value = amount.value === '' ? '' : num(amount.value * DROPS_PER_ML);
+    }
+    const rows = [...box.children], sum = rows.reduce((a, r) => a + (Number(r._els[1].value) || 0), 0);
+    for (const r of rows) { const ing = r._els[0].value, n = Number(r._els[1].value) || 0;
+      r._calc.textContent = !ing ? '' : !unit[ing] ? 'set the pack unit (g or ml) on the ingredient' : `${unit[ing]} · ${sum ? Math.round(1000 * n / sum) / 10 : 0}%`;
+      r._calc.classList.toggle('warn', !!ing && !unit[ing]); }
+  };
+  ['input', 'change', 'click'].forEach(e => editor.addEventListener(e, calc)); calc();
+
+  const read = lines.map(l => {
+    const share = Number(l.amount) / total;
     const tr = h('tr', { class: 'ing' }, h('td', {}, h('span', { class: 'disp' })),
-      h('td', { class: 'num' }, Math.round(r.share * 1000) / 10 + '%'),
-      h('td', { class: 'sharecol' }, h('div', { class: 'share' }, h('i', { style: `width:${Math.max(r.share * 100, 1)}%` }))),
-      h('td', { class: 'num' }, h('a', { href: `#/ingredients/${r.ingredient_id}` }, 'Open ↗')));
-    tr._ing = r.ingredient_id; tr._disp = tr.querySelector('.disp'); paintRow(tr);
+      h('td', { class: 'num' }, Math.round(share * 1000) / 10 + '%'),
+      h('td', { class: 'sharecol' }, h('div', { class: 'share' }, h('i', { style: `width:${Math.max(share * 100, 1)}%` }))),
+      h('td', { class: 'num' }, `${fmt(l.amount)} ${unit[l.ingredient_id] || '?'}`),
+      drops ? h('td', { class: 'num' }, l.drops == null ? '' : fmt(l.drops)) : '',
+      h('td', { class: 'num' }, h('a', { href: `#/ingredients/${l.ingredient_id}` }, 'Open ↗')));
+    tr._ing = l.ingredient_id; tr._disp = tr.querySelector('.disp'); paintRow(tr);
     return tr;
   });
-  return [h('h3', {}, 'Ingredients ', h('small', {}, 'from the recipes, largest first · edit amounts in the recipe, names in the ingredient')),
-    list.length ? h('div', { class: 'tw' }, h('table', {}, h('tbody', {}, list)))
-      : h('p', { class: 'muted' }, 'No ingredients yet: add them to a recipe for one of this product\'s SKUs.'),
-    h('div', { class: 'chips' }, h('span', { class: 'muted' }, 'Recipes'), skus.map(s => have.has(s.sku)
-      ? h('a', { class: 'chip', href: `#/recipes/${encodeURIComponent(s.sku)}` }, s.sku + ' ↗')
-      : h('span', { class: 'chip off' }, s.sku + ' · no recipe')))];
+  const view_ = h('div', {}, h('p', { class: 'muted' }, `Waste ${Number(product.waste_pct)}%`),
+    read.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Share'), h('th', {}, ''),
+      h('th', { class: 'num' }, 'Reference amount'), drops ? h('th', { class: 'num' }, 'Drops') : '', h('th', {}, ''))), h('tbody', {}, read)))
+      : h('p', { class: 'muted' }, 'No recipe yet.'));
+  const edit = h('button', { type: 'button', onclick: () => { setEditing(true); } }, 'Edit recipe');
+  const setEditing = on => { editor.hidden = !on; view_.hidden = edit.hidden = on; };
+  setEditing(isNew);
+
+  return {
+    el: h('div', {}, h('div', { class: 'bar recipehead' }, h('h3', {}, 'Recipe'), h('span', { class: 'sp' }), edit), view_, editor,
+      isNew ? '' : h('div', { class: 'chips' }, h('span', { class: 'muted' }, 'Batches by SKU'), skus.map(s => h('a', { class: 'chip',
+        href: have.has(s.sku) ? `#/recipes/${encodeURIComponent(s.sku)}` : `#/recipes/new?sku=${encodeURIComponent(s.sku)}` }, s.sku + (have.has(s.sku) ? ' ↗' : ' · add'))))),
+    async save(pk) {
+      if (editor.hidden) return;
+      await api(`/items/products/${encodeURIComponent(pk)}`, { method: 'PATCH', body: { waste_pct: Number(waste.value) } });
+      await syncKids(RECIPE_KID, pk, box, lines);
+    },
+  };
 }
-// Live costing while a recipe is edited: per line, per batch and per unit, same sums as the recipe_cost_per_unit view.
-async function recipeLive({ val, rows }) {
-  const [costs, ings, settings, skus, products, cats] = await Promise.all([view('ingredient_costs'),
-    api('/items/ingredients?limit=-1&fields=id,pack_unit'), api('/items/settings?limit=-1'),
-    api('/items/skus?limit=-1&fields=sku,price,product_id'), api('/items/products?limit=-1&fields=id,category_id'),
-    api('/items/categories?limit=-1&fields=id,label_ingredient_id')]);
+// A SKU's batch: what it needs of the product's recipe (for the batch, or any number of units) and what it costs,
+// worked out as you edit. Same sums as the recipe_lines_effective and recipe_cost_per_unit views.
+async function recipeLive({ val }) {
+  const [costs, ings, stock, settings, skus, products, cats, recipeLines] = await Promise.all([view('ingredient_costs'),
+    api('/items/ingredients?limit=-1&fields=id,name,pack_unit,link'), view('ingredient_stock'), api('/items/settings?limit=-1'),
+    api('/items/skus?limit=-1&fields=sku,price,product_id,size_value,size_unit'), api('/items/products?limit=-1&fields=id,category_id,waste_pct'),
+    api('/items/categories?limit=-1&fields=id,label_ingredient_id'), api('/items/product_recipe_lines?limit=-1')]);
   const per = Object.fromEntries(costs.map(c => [c.id, c.cost_per_base == null ? null : Number(c.cost_per_base)]));
-  const bulk = Object.fromEntries(ings.map(i => [i.id, ({ kg: [1000, 'kg'], g: [1000, 'kg'], l: [1000, 'l'], ml: [1000, 'l'] })[i.pack_unit] || [1, 'unit']]));
+  const ing = Object.fromEntries(ings.map(i => [i.id, i]));
+  const onHand = Object.fromEntries(stock.map(s => [s.id, Number(s.on_hand_base)]));
   const rate = Number(settings.find(s => s.key === 'labour_rate_eur_per_hour')?.value ?? 0);
-  const baseLines = {}, el = h('div', { class: 'card live' });
   const money = v => v == null || !isFinite(v) ? '—' : eur.format(v);
-  const sum = a => a.reduce((x, y) => x + y, 0);
-  let busy = 0;
-  async function run() {
-    const ticket = ++busy, base = val('ratios_from');
-    let lines;
-    if (base) {
-      baseLines[base] ||= await api(`/items/recipe_lines?limit=-1&fields=ingredient_id,grams&filter[sku][_eq]=${encodeURIComponent(base)}`);
-      const k = (Number(val('scale_pct')) || 100) / 100; // size as a share of the original recipe
-      lines = baseLines[base].map(l => ({ id: l.ingredient_id, g: Number(l.grams) * k }));
-    } else lines = rows().map(r => ({ id: Number(r._els[0].value), g: Number(r._els[1].value) || 0, row: r }));
-    if (ticket !== busy) return; // a newer edit is already being worked out
-    const grams = sum(lines.map(l => l.g));
-    for (const l of lines) {
-      l.cost = per[l.id] == null ? null : l.g * per[l.id];
-      if (!l.row?._calc) continue;
-      const [n, u] = bulk[l.id] || [1000, 'kg'];
-      l.row._calc.textContent = !l.id ? '' : per[l.id] == null ? 'no price yet'
-        : `${money(l.cost)} · ${grams ? Math.round(1000 * l.g / grams) / 10 : 0}% · ${money(per[l.id] * n)}/${u}`;
-      l.row._calc.classList.toggle('warn', l.id && per[l.id] == null);
-    }
-    const units = Number(val('units_per_batch')) || 0;
+  const qty = (n, u) => { const k = u === 'ml' ? 100 : 10; return `${Math.round(n * k) / k}${u ? ' ' + u : ''}`; }; // a drop is 0.05 ml
+  let typed = false; // until a number is typed, the calculator follows units per batch
+  const forN = h('input', { type: 'number', min: 0, step: 'any', oninput: e => { e.stopPropagation(); typed = e.target.value !== ''; run(); },
+    onkeydown: e => { if (e.key === 'Enter') e.preventDefault(); } }); // it saves nothing
+  const head = h('div'), forTotal = h('b'), needs = h('div'), money_ = h('div', { class: 'card live' });
+  const calcRow = h('label', { class: 'calcfor' }, 'Calculate for', forN, 'units →', forTotal);
+  const el = h('div', {}, h('h3', {}, 'Ingredients needed'), head, calcRow, needs, money_);
+
+  function run() {
     const sku = skus.find(s => s.sku === val('sku')), prod = products.find(p => p.id === sku?.product_id);
-    const label = val('label_ingredient_id') || cats.find(c => c.id === prod?.category_id)?.label_ingredient_id;
-    const ingBatch = sum(lines.map(l => l.cost || 0));
-    const missing = [!units && 'units per batch', lines.some(l => l.id && l.cost == null) && 'ingredient prices',
-      !val('jar_ingredient_id') ? 'container' : per[val('jar_ingredient_id')] == null && 'container price',
-      !label ? 'label' : per[label] == null && 'label price', !val('labour_minutes_per_batch') && 'labour minutes',
-      sku?.price == null && 'sale price'].filter(Boolean);
-    const pu = v => units ? v / units : null;
-    const ingU = pu(ingBatch), packU = (per[val('jar_ingredient_id')] || 0) + (Number(val('labels_per_unit')) || 0) * (per[label] || 0);
+    const mine = recipeLines.filter(l => l.product_id === prod?.id), waste = Number(prod?.waste_pct) || 0;
+    const units = Number(val('units_per_batch')) || 0, size = Number(sku?.size_value) || 0, u = sku?.size_unit, sized = (u === 'g' || u === 'ml') && size > 0;
+    const wrong = sized ? mine.filter(l => unitFamily(ing[l.ingredient_id]?.pack_unit) !== u) : [];
+    const blocked = !sku ? ['choose a sku'] : [!mine.length && 'a recipe on the product', !sized && 'a size in g or ml on the SKU', !units && 'units per batch',
+      wrong.length && `unit mismatch: ${wrong.map(l => ing[l.ingredient_id]?.name).join(', ')} not measured in ${u}`].filter(Boolean);
+    if (!typed) forN.value = units || '';
+    const full = blocked.length ? null : recipeBatch(mine, units, size, waste);
+    const n = Number(forN.value) || 0, part = full && n > 0 ? recipeBatch(mine, n, size, waste) : null;
+    head.replaceChildren(sku ? h('p', {}, `Unit size ${sized ? qty(size, u) : '—'} · `, h('a', { href: `#/skus/${encodeURIComponent(sku.sku)}` }, 'change on SKU ↗'),
+        ` · Waste ${waste}% · `, h('a', { href: `#/products/${encodeURIComponent(prod.id)}` }, 'Edit recipe on product ↗')) : '',
+      full ? h('p', {}, `Batch: ${qty(full.net, u)} + ${qty(full.batch - full.net, u)} waste = `, h('b', {}, qty(full.batch, u)))
+        : h('p', { class: 'warn' }, 'No amounts yet. Needed: ' + blocked.join('; ')));
+    calcRow.hidden = !full;
+    forTotal.textContent = part ? qty(part.batch, u) : '—';
+    const drops = mine.some(l => l.drops != null);
+    const row = (id, need, unit, d) => {
+      const i = ing[id], short = (onHand[id] || 0) < need, buy = webUrl(i?.link);
+      return h('tr', {}, h('td', {}, h('a', { href: `#/ingredients/${id}` }, i?.name ?? id)), h('td', { class: 'num' }, qty(need, unit)),
+        drops ? h('td', { class: 'num' }, d ?? '') : '', h('td', { class: 'num' + (short ? ' neg' : '') }, qty(onHand[id] || 0, unit) + (short ? ' · short' : '')),
+        h('td', {}, buy ? h('a', { href: buy, target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗') : ''));
+    };
+    const jar = Number(val('jar_ingredient_id')) || null;
+    const label = Number(val('label_ingredient_id')) || cats.find(c => c.id === prod?.category_id)?.label_ingredient_id;
+    const labels = Number(val('labels_per_unit')) || 0;
+    const lid = Number(val('lid_ingredient_id')) || null;
+    needs.replaceChildren(part ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Needed'),
+      drops ? h('th', { class: 'num' }, 'Drops') : '', h('th', { class: 'num' }, 'In stock'), h('th', {}, ''))),
+      h('tbody', {}, part.lines.map(l => row(l.ingredient_id, l.need, u, l.drops)), jar ? row(jar, n, '') : '', lid ? row(lid, n, '') : '', label && labels ? row(label, n * labels, '') : ''))) : '');
+
+    const ingBatch = full ? full.lines.reduce((a, l) => a + l.need * (per[l.ingredient_id] || 0), 0) : null;
+    const missing = [blocked.length && 'ingredient amounts (see above)', full && full.lines.some(l => per[l.ingredient_id] == null) && 'ingredient prices',
+      !jar ? 'container' : per[jar] == null && 'container price', lid && per[lid] == null && 'lid price', !label ? 'label' : per[label] == null && 'label price',
+      !val('labour_minutes_per_batch') && 'labour minutes', sku?.price == null && 'sale price'].filter(Boolean);
+    const pu = v => units && v != null ? v / units : null;
+    const ingU = pu(ingBatch), packU = (per[jar] || 0) + (per[lid] || 0) + labels * (per[label] || 0);
     const labU = pu((Number(val('labour_minutes_per_batch')) || 0) / 60 * rate);
-    const total = units ? ingU + packU + labU : null, price = sku?.price == null ? null : Number(sku.price);
+    const total = full ? ingU + packU + labU : null, price = sku?.price == null ? null : Number(sku.price);
     const profit = total == null || price == null ? null : price - total;
-    el.replaceChildren(h('h3', {}, 'Costs as you edit ', h('small', {}, 'not saved until you press Save')),
+    money_.replaceChildren(h('h3', {}, 'Costs as you edit ', h('small', {}, 'not saved until you press Save')),
       h('div', { class: 'stats' },
-        tile('Batch', `${Math.round(Number(val('batch_weight_g')) || grams)} g → ${units || '?'} units`),
         tile('Ingredients per batch', money(ingBatch)),
-        tile('Ingredients per unit', money(ingU)), tile('Packaging per unit', money(packU)), tile('Labour per unit', money(labU)),
+        tile('Ingredients per unit', money(ingU)), tile('Packaging per unit', money(packU)), tile('Cost without labour', money(ingU == null ? null : ingU + packU)), tile('Labour per unit', money(labU)),
         tile('Total cost per unit', money(total), 'strong'), tile('Sale price', money(price)),
         tile('Profit per unit', money(profit), profit < 0 ? 'bad' : ''),
         tile('Margin', profit == null || !price ? '—' : Math.round(1000 * profit / price) / 10 + '%', profit < 0 ? 'bad' : '')),
-      missing.length ? h('p', { class: 'warn' }, 'Missing, counted as €0: ' + missing.join(', ')) : '');
+      missing.length ? h('p', { class: 'warn' }, 'Missing: ' + missing.join(', ')) : '');
   }
   return { el, run };
+}
+// What a new purchase line starts from: the ingredient's current pack and price. If that price came from a line
+// with VAT, start from its price without VAT (and the same VAT), so VAT is never added twice.
+async function purchaseDefaults() {
+  const [ings, taxed] = await Promise.all([api('/items/ingredients?limit=-1&fields=id,pack_size,pack_unit,pack_price'),
+    api('/items/purchase_lines?limit=-1&sort=-id&fields=ingredient_id,pack_price,vat_pct&filter[vat_pct][_nnull]=true')]);
+  return Object.fromEntries(ings.map(i => {
+    const l = taxed.find(x => x.ingredient_id === i.id && Math.abs(withVat(x.pack_price, x.vat_pct) - i.pack_price) < 0.006);
+    return [i.id, l ? { ...i, pack_price: l.pack_price, vat_pct: l.vat_pct } : i];
+  }));
+}
+// every purchase, newest first, with blank totals worked out
+async function purchaseList() {
+  const rows = await api('/items/purchases?limit=-1&sort=-purchased_on,-id&fields=id,purchased_on,supplier,description,total,shipping_fee');
+  await purchaseTotals(rows);
+  return rows;
+}
+// Purchases with no total: the sum of their ingredient lines, other items and shipping, marked as calculated.
+async function purchaseTotals(rows) {
+  const [lines, extras] = await Promise.all([api('/items/purchase_lines?limit=-1&fields=purchase_id,packs,pack_price,vat_pct'),
+    api('/items/purchase_extras?limit=-1&fields=purchase_id,amount,vat_pct')]);
+  const sum = {}, parts = {};
+  for (const l of lines) { sum[l.purchase_id] = (sum[l.purchase_id] || 0) + withVat(Number(l.packs) * Number(l.pack_price), l.vat_pct); parts[l.purchase_id] = (parts[l.purchase_id] || 0) + 1; }
+  for (const x of extras) { sum[x.purchase_id] = (sum[x.purchase_id] || 0) + withVat(x.amount || 0, x.vat_pct); parts[x.purchase_id] = (parts[x.purchase_id] || 0) + 1; }
+  for (const r of rows) {
+    const ship = Number(r.shipping_fee) || 0;
+    if (r.total != null || (!parts[r.id] && !ship)) continue;
+    r.total = Math.round(((sum[r.id] || 0) + ship) * 100) / 100;
+    Object.defineProperty(r, '_computed', { value: new Set(['total']) }); // not a column: hidden from the table's keys
+  }
+}
+// The same sum while a purchase is entered: shown under the form whenever the total box is blank.
+async function purchaseLive({ val, rows }) {
+  const el = h('p', { class: 'calctotal', hidden: true });
+  const get = (r, k) => { const i = r._fields.findIndex(f => f.k === k); return i < 0 ? '' : r._els[i].value; };
+  function run() {
+    const all = rows(), lines = all.filter(r => r._fields.some(f => f.k === 'packs')), extras = all.filter(r => r._fields.some(f => f.k === 'amount'));
+    const ship = Number(val('shipping_fee')) || 0;
+    const sum = lines.reduce((a, r) => a + withVat((Number(get(r, 'packs')) || 0) * (Number(get(r, 'pack_price')) || 0), get(r, 'vat_pct')), 0)
+      + extras.reduce((a, r) => a + withVat(Number(get(r, 'amount')) || 0, get(r, 'vat_pct')), 0) + ship;
+    const shown = val('total') === '' && (lines.length || extras.length || ship);
+    el.hidden = !shown;
+    el.textContent = shown ? `Total from lines, other items and shipping: ${eur.format(Math.round(sum * 100) / 100)}` : '';
+  }
+  return { el, run };
+}
+// The products whose recipe has this ingredient, each linked, with its share of that recipe.
+async function ingredientUse(id) {
+  const [lines, products, names] = await Promise.all([api('/items/product_recipe_lines?limit=-1&fields=product_id,ingredient_id,amount'),
+    api('/items/products?limit=-1&fields=id,status'), api('/items/product_translations?limit=-1&filter[lang][_eq]=en&fields=product_id,name')]);
+  const name = Object.fromEntries(names.map(t => [t.product_id, t.name]));
+  const sum = list => list.reduce((a, l) => a + Number(l.amount), 0);
+  const used = products.map(p => { const all = lines.filter(l => l.product_id === p.id), mine = all.filter(l => l.ingredient_id === Number(id));
+    return mine.length ? { ...p, name: name[p.id] || p.id, share: Math.round(1000 * sum(mine) / sum(all)) / 10 } : null; })
+    .filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  return h('div', {}, h('h3', {}, 'Used in'), used.length ? h('ul', {}, used.map(p => h('li', {},
+    h('a', { href: `#/products/${encodeURIComponent(p.id)}` }, `${p.name} ↗`), ` · ${p.share}% of the recipe${p.status === 'live' ? '' : ' · ' + p.status}`)))
+    : h('p', { class: 'muted' }, 'Not in any product recipe.'));
+}
+// Where an ingredient's stock comes from (every movement), and a way to enter what is really there.
+async function ingredientStock(id) {
+  const mine = `/items/ingredient_movements?limit=-1&filter[ingredient_id][_eq]=${encodeURIComponent(id)}`;
+  const [moves, ing] = await Promise.all([api(mine + '&sort=movement_date,id'), api(`/items/ingredients/${encodeURIComponent(id)}?fields=pack_unit`)]);
+  const base = unitFamily(ing.pack_unit) || ing.pack_unit, unit = ing.pack_unit, factor = unit === 'kg' || unit === 'l' ? 1000 : 1;
+  const sum = list => list.reduce((a, m) => a + Number(m.quantity), 0), by = r => sum(moves.filter(m => m.reason === r)), total = sum(moves);
+  const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + amt(Math.abs(n), base);
+  const counted = h('input', { type: 'number', min: 0, step: 'any' }), why = h('input', { type: 'text', maxlength: 100, placeholder: 'optional' });
+  async function saveCount() {
+    if (counted.value === '' || Number(counted.value) < 0) return note('Enter how much is there now (0 or more)', true);
+    if (save.closest('form').dataset.dirty && !confirm('Your other unsaved changes on this ingredient will be lost. Save the count?')) return;
+    save.disabled = true;
+    try { // worked out against the stock as it is now, not as it was when the page opened
+      const diff = Math.round((Number(counted.value) * factor - sum(await api(mine + '&fields=quantity'))) * 1e4) / 1e4;
+      if (diff) await api('/items/ingredient_movements', { method: 'POST', body: { ingredient_id: Number(id), quantity: diff, reason: 'adjustment',
+        notes: `count: ${counted.value} ${unit || ''}${why.value.trim() ? ' · ' + why.value.trim() : ''}` } });
+      await route(); note(diff ? 'Stock count saved' : 'Stock already matches that count');
+    } catch (e) { note(e.message, true); save.disabled = false; }
+  }
+  const save = h('button', { type: 'button', class: 'primary', onclick: saveCount }, 'Save count');
+  const WHAT = { purchase: 'Bought', batch: 'Used in a batch', adjustment: 'Stock count' };
+  const from = m => { const p = m.reason === 'purchase' && /^purchase (\d+)$/.exec(m.notes || '');
+    return p ? h('a', { href: `#/purchases/${p[1]}` }, `Purchase #${p[1]} ↗`) : m.stock_batch_id ? h('a', { href: `#/stock_batches/${m.stock_batch_id}` }, `Batch #${m.stock_batch_id} · ${m.notes || ''} ↗`) : m.notes || ''; };
+  // Correcting or removing a count: a later count keeps the amount it counted, so it absorbs the difference.
+  async function changeCount(m, quantity, notes) { // quantity null = delete
+    if (document.querySelector('#main form')?.dataset.dirty && !confirm('Your other unsaved changes on this ingredient will be lost. Continue?')) return;
+    const diff = (quantity ?? 0) - Number(m.quantity), next = moves.slice(moves.indexOf(m) + 1).find(x => x.reason === 'adjustment');
+    const later = next && diff ? [{ id: next.id, quantity: Math.round((Number(next.quantity) - diff) * 1e4) / 1e4 }] : [];
+    try {
+      if (quantity === null) {
+        await api(`/items/ingredient_movements/${m.id}`, { method: 'DELETE' });
+        if (later.length) await api('/items/ingredient_movements', { method: 'PATCH', body: later });
+      } else await api('/items/ingredient_movements', { method: 'PATCH', body: [{ id: m.id, quantity, notes }, ...later] }); // one transaction
+      await route(); note(quantity === null ? 'Stock count removed' : 'Stock count updated');
+    } catch (e) { note(e.message, true); }
+  }
+  function editRow(tr, m, before) {
+    const was = Math.round((before + Number(m.quantity)) / factor * 1e4) / 1e4;
+    const n = h('input', { type: 'number', min: 0, step: 'any', value: was, 'aria-label': 'Counted amount' });
+    const text = h('input', { type: 'text', maxlength: 100, value: (m.notes || '').split(' · ').slice(1).join(' · '), placeholder: 'note (optional)', 'aria-label': 'Note' });
+    const save = () => {
+      if (n.value === '' || Number(n.value) < 0) return note('Enter how much was there (0 or more)', true);
+      const quantity = Number(n.value) === was ? Number(m.quantity) : Math.round((Number(n.value) * factor - before) * 1e4) / 1e4;
+      changeCount(m, quantity, `count: ${n.value} ${unit || ''}${text.value.trim() ? ' · ' + text.value.trim() : ''}`);
+    };
+    const row = h('tr', { class: 'editcount', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); } } },
+      h('td', {}, fmt(m.movement_date)), h('td', {}, 'Stock count'), h('td', { colspan: 2 }, h('div', { class: 'suffix' }, n, h('i', {}, unit || ''))), h('td', {}, text),
+      h('td', {}, h('button', { type: 'button', class: 'primary', onclick: save }, 'Save'), ' ',
+        h('button', { type: 'button', class: 'danger', onclick: () => { if (confirm('Remove this stock count?')) changeCount(m, null); } }, 'Delete'), ' ',
+        h('button', { type: 'button', onclick: () => row.replaceWith(tr) }, 'Cancel')));
+    tr.replaceWith(row); n.focus();
+  }
+  let balance = 0;
+  const lines = moves.map(m => { const before = balance; balance += Number(m.quantity);
+    const tr = h('tr', {}, h('td', {}, fmt(m.movement_date)), h('td', {}, WHAT[m.reason] || m.reason),
+      h('td', { class: 'num' + (m.quantity < 0 ? ' neg' : '') }, signed(Number(m.quantity))), h('td', { class: 'num' + (balance < 0 ? ' neg' : '') }, amt(balance, base)), h('td', {}, from(m)),
+      h('td', {}, m.reason === 'adjustment' ? h('button', { type: 'button', onclick: () => editRow(tr, m, before) }, 'Edit') : ''));
+    return tr; }).reverse();
+  return h('div', { oninput: e => e.stopPropagation(), onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); saveCount(); } } },
+    h('div', { class: 'stats' }, tile('In stock now', amt(total, base), total < 0 ? 'strong bad' : 'strong'), tile('Bought', signed(by('purchase'))),
+      tile('Used in batches', signed(by('batch'))), tile('Count corrections', signed(by('adjustment')))),
+    h('p', { class: 'muted' }, 'In stock = bought on purchases − used in batches ± stock counts. Pack size and price below describe what you buy, not what you have.'),
+    total < 0 ? h('p', { class: 'warn' }, 'Below zero: batches used more than was recorded as bought. Count what is there and save it below.') : '',
+    h('div', { class: 'card countbox' }, fieldRow({ l: 'Counted now', unit: unit || '' }, counted), fieldRow({ l: 'Note' }, why), save),
+    h('details', { open: lines.length > 0 && lines.length <= 10 }, h('summary', {}, `Stock history (${lines.length})`),
+      lines.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What'), h('th', { class: 'num' }, 'Change'), h('th', { class: 'num' }, 'Stock after'), h('th', {}, 'From'), h('th', {}, ''))),
+        h('tbody', {}, lines))) : h('p', { class: 'muted' }, 'Nothing recorded yet.')),
+    h('h3', {}, 'Details'));
 }
 // Running total for a sale, the same sum as the sale_line_totals view: blank unit price = catalogue price.
 async function saleLive({ val, rows }) {
@@ -486,9 +808,10 @@ const kidRow = (kid, row) => {
     h('div', { class: 'grid' }, fields.map((fl, i) => kid.tabs ? fieldRow(fl, els[i]) : (els[i].placeholder = fl.hint || '', fieldRow({ ...fl, hint: '' }, els[i]))), calc, open),
     locked || kid.tabs ? '' : h('button', { type: 'button', class: 'x', title: 'Remove', onclick: () => { const fm = div.closest('form'); div.remove(); fm?.dispatchEvent(new Event('input')); } }, '✕'));
   div._fields = fields; div._els = els; div._calc = calc;
+  kid.setup?.(els);
   if (kid.prefill) els[0].addEventListener('change', () => { // a new pack size and price per purchase: start from the ingredient's current ones
     const d = ingDef[els[0].value];
-    if (d) { [els[2].value, els[3].value, els[4].value] = [d.pack_size ?? '', d.pack_unit ?? '', d.pack_price ?? '']; els[2].dispatchEvent(new Event('input', { bubbles: true })); }
+    if (d) { [els[2].value, els[3].value, els[4].value, els[5].value] = [d.pack_size ?? '', d.pack_unit ?? '', d.pack_price ?? '', d.vat_pct ?? '']; els[2].dispatchEvent(new Event('input', { bubbles: true })); }
   });
   if (kid.link) {
     const set = () => { open.hidden = !els[0].value; open.href = `#/${kid.link}/${encodeURIComponent(els[0].value)}`; };
@@ -524,16 +847,18 @@ function translationsBox(kid, existing) {
 }
 
 async function recordPage(cfg, table_, id) {
-  const isNew = id === 'new', kids = cfg.kids || [];
+  const isNew = id === 'new', kids = cfg.kids || [], coll = cfg.collection || table_;
   await loadRefs([...cfg.fields, ...kids.flatMap(k => k.fields)]);
-  await loadDisplay(cfg.panel);
-  if (kids.some(k => k.prefill)) ingDef = Object.fromEntries((await api('/items/ingredients?limit=-1&fields=id,pack_size,pack_unit,pack_price')).map(i => [i.id, i]));
+  await loadDisplay(cfg.recipe);
+  if (kids.some(k => k.prefill)) ingDef = await purchaseDefaults();
   let rec = {}, existing = kids.map(() => []);
   if (isNew) {
     rec = { ...(cfg.defaults?.() || {}), ...Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')) };
     if (cfg.nextId) rec[cfg.pk] = await cfg.nextId();
   } else {
-    rec = await api(`/items/${table_}/${encodeURIComponent(id)}`);
+    rec = await api(`/items/${coll}/${encodeURIComponent(id)}`);
+    // a link to an ingredient that is really a supply (or the reverse) opens on its own page
+    if (cfg.where && rec.kind !== cfg.where.kind) { location.replace(`#/${rec.kind === 'packaging' ? 'supplies' : 'ingredients'}/${encodeURIComponent(id)}`); return []; }
     existing = await Promise.all(kids.map(k =>
       api(`/items/${k.table}?limit=-1&sort=${k.sort || 'id'}&filter[${k.fk}][_eq]=${encodeURIComponent(id)}`)));
   }
@@ -547,24 +872,24 @@ async function recordPage(cfg, table_, id) {
   });
   const heads = kids.map(kid => h('h3', {}, kid.title));
   const boxOf = i => boxes[i].firstChild.firstChild;
+  const recipe = cfg.recipe ? await cfg.recipe(id, isNew) : null;
   const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
-  // a recipe that takes its ratios from another has no lines of its own: hide them while that is chosen
-  const unlessEl = kid => els[cfg.fields.findIndex(fl => fl.k === kid.unless)];
-  const syncUnless = () => kids.forEach((kid, i) => { if (kid.unless) [heads[i], boxes[i]].forEach(e => { e.hidden = !!unlessEl(kid).value; }); });
 
   async function onSave(ev) {
     ev.preventDefault();
     const data = {};
-    cfg.fields.forEach((fl, i) => { if (!els[i].disabled || fl.showIf) data[fl.k] = readField(fl, els[i]); });
+    cfg.fields.forEach((fl, i) => { if (!els[i].disabled) data[fl.k] = readField(fl, els[i]); });
+    Object.assign(data, cfg.fixed);
     try {
       let pk = id;
-      if (isNew && cfg.order) { const [m] = await api(`/items/${table_}?limit=1&sort=-${cfg.order}&fields=${cfg.order}`); data[cfg.order] = (m ? m[cfg.order] : 0) + 1; }
-      if (isNew) pk = (await api(`/items/${table_}`, { method: 'POST', body: data }))[cfg.pk];
-      else await api(`/items/${table_}/${encodeURIComponent(id)}`, { method: 'PATCH', body: data });
+      if (isNew && cfg.order) { const [m] = await api(`/items/${coll}?limit=1&sort=-${cfg.order}&fields=${cfg.order}`); data[cfg.order] = (m ? m[cfg.order] : 0) + 1; }
+      if (isNew) pk = (await api(`/items/${coll}`, { method: 'POST', body: data }))[cfg.pk];
+      else await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: data });
       try {
-        for (const [i, kid] of kids.entries()) if (!(kid.unless && unlessEl(kid).value)) await syncKids(kid, pk, boxOf(i), existing[i]);
+        for (const [i, kid] of kids.entries()) await syncKids(kid, pk, boxOf(i), existing[i]);
+        await recipe?.save(pk);
       } catch (e) {
-        if (isNew) await api(`/items/${table_}/${encodeURIComponent(pk)}`, { method: 'DELETE' }).catch(() => {}); // undo the half-made record
+        if (isNew) await api(`/items/${coll}/${encodeURIComponent(pk)}`, { method: 'DELETE' }).catch(() => {}); // undo the half-made record
         throw e;
       }
       location.hash = `#/${table_}`;
@@ -572,8 +897,10 @@ async function recordPage(cfg, table_, id) {
     } catch (e) { note(e.message, true); }
   }
   async function onDelete() {
-    if (!confirm(`Delete this ${cfg.title.replace(/s$/, '').toLowerCase()}?\n${cfg.deleteWarn || ''}`)) return;
-    try { await api(`/items/${table_}/${encodeURIComponent(id)}`, { method: 'DELETE' }); location.hash = `#/${table_}`; note('Deleted'); }
+    const why = await cfg.blocked?.(rec);
+    if (why) return note(why, true);
+    if (!confirm(`Delete this ${cfg.title.replace(/ies$/, 'y').replace(/s$/, '').toLowerCase()}?\n${cfg.deleteWarn || ''}`)) return;
+    try { await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'DELETE' }); location.hash = `#/${table_}`; note('Deleted'); }
     catch (e) { note(e.message, true); }
   }
 
@@ -587,22 +914,15 @@ async function recordPage(cfg, table_, id) {
     LANGS.map(l => h('option', { value: l }, LANG_NAMES[l])));
   const refreshPicker = () => [...picker.options].forEach(o => { o.textContent = LANG_NAMES[o.value] + (filled(o.value) ? '' : ' · empty'); });
   formEl = h('form', { onsubmit: onSave, oninput: () => { formEl.dataset.dirty = '1'; refreshPicker(); } },
-    h('div', { class: 'card' }, h('div', { class: 'grid' }, cfg.fields.map((fl, i) => fieldRow(fl, els[i])))),
     panel,
+    h('div', { class: 'card' }, h('div', { class: 'grid' }, cfg.fields.map((fl, i) => fieldRow(fl, els[i])))),
+    recipe ? recipe.el : '',
     kids.map((kid, i) => [heads[i], boxes[i]]),
     h('div', { class: 'actions' },
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { type: 'button', onclick: () => { location.hash = `#/${table_}`; } }, 'Cancel'),
       h('span', { class: 'sp' }),
       isNew ? '' : h('button', { type: 'button', class: 'danger', onclick: onDelete }, 'Delete')));
-  cfg.fields.forEach((fl, i) => {
-    if (!fl.showIf) return;
-    const src = els[cfg.fields.findIndex(x => x.k === fl.showIf[0])];
-    // showIf: [field, value]: enabled when that field equals value ('*' = anything chosen). Off = disabled and reset.
-    const sync = () => { const off = fl.showIf[1] === '*' ? !src.value : src.value !== fl.showIf[1]; els[i].disabled = off; if (off) els[i].value = fl.offValue ?? ''; };
-    src.addEventListener('change', sync); sync();
-  });
-  kids.forEach(kid => kid.unless && unlessEl(kid).addEventListener('change', syncUnless)); syncUnless();
   if (hasLang) { setLang('en'); refreshPicker(); }
   if (cfg.image) {
     const src = els[cfg.fields.findIndex(fl => fl.k === cfg.image)], img = h('img', { class: 'preview', alt: '' });
@@ -611,8 +931,8 @@ async function recordPage(cfg, table_, id) {
     formEl.querySelector('.card').append(img);
   }
   if (cfg.live) {
-    const live = await cfg.live({ val: k => els[cfg.fields.findIndex(fl => fl.k === k)].value,
-      rows: () => kids.flatMap((kid, i) => kid.tabs ? [] : [...boxOf(i).children].filter(d => d._els)) });
+    const live = await cfg.live({ id, val: k => els[cfg.fields.findIndex(fl => fl.k === k)].value,
+      rows: () => kids.flatMap((kid, i) => kid.tabs ? [] : [...boxOf(i).children].filter(d => d._els)) }); // rows: the sale lines
     formEl.insertBefore(live.el, formEl.querySelector('.actions'));
     formEl.addEventListener('input', live.run); formEl.addEventListener('change', live.run); live.run();
   }
@@ -636,28 +956,30 @@ async function overviewPage() {
       tile('Units sold, last 30 days', sum(recent.map(l => l.quantity))),
       tile('Units in stock', sum(stock.map(r => r.on_hand))),
       tile('Low on stock', low.length, low.length ? 'bad' : ''),
-      full ? tile('Ingredients to restock', restock.length, restock.length ? 'bad' : '') : '',
+      full ? tile('Items to restock', restock.length, restock.length ? 'bad' : '') : '',
       full ? tile('Recipes incomplete', gaps.length, gaps.length ? 'warnt' : '') : ''),
     h('h3', {}, 'Low on stock'),
     low.length ? table(low.map(r => ({ sku: r.sku, on_hand: r.on_hand, low_stock_at: r.low_stock_at })), full ? r => `#/skus/${encodeURIComponent(r.sku)}` : null)
       : h('p', { class: 'muted' }, 'Every SKU is above its low-stock level.'),
-    full ? [h('h3', {}, 'Ingredients to restock ', h('small', {}, 'less in stock than one batch of a live SKU needs')),
-      restock.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Ingredient', 'On hand', 'One batch needs', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
+    full ? [h('h3', {}, 'Ingredients and supplies to restock ', h('small', {}, 'less in stock than one batch of a live SKU needs')),
+      restock.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'On hand', 'One batch needs', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
         h('tbody', {}, restock.map(r => h('tr', {}, h('td', {}, r.name), h('td', { class: 'num neg' }, amt(r.on_hand_base, r.unit)), h('td', { class: 'num' }, amt(r.need_base, r.unit)),
           h('td', {}, r.skus.join(', ')), h('td', {}, r.supplier ? r.supplier + ' · ' : '', webUrl(r.link) ? h('a', { href: webUrl(r.link), target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
             : h('a', { href: `#/ingredients/${r.id}` }, 'add link')))))))
-        : h('p', { class: 'muted' }, 'Every ingredient used by a live SKU covers at least one batch.'),
+        : h('p', { class: 'muted' }, 'Everything used by a live SKU covers at least one batch.'),
       h('h3', {}, 'Recipes needing attention'),
       table(gaps.map(g => ({ sku: g.sku, status: g.status, missing: g.missing })),
         r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`)] : '',
     h('details', {}, h('summary', {}, `Stock for every SKU (${stock.filter(r => !unused(r)).length})`),
       table(stock.filter(r => !unused(r)).sort((a, b) => a.on_hand - b.on_hand), null, { hide: ['product_id', 'is_low'] })),
-    full ? h('details', {}, h('summary', {}, `Ingredient stock (${stocked.length} of ${ing.length} have stock recorded)`), table(ing.map(r => ({ id: r.id, name: r.name, on_hand: amt(r.on_hand_base, r.unit) })), r => `#/ingredients/${r.id}`, { hide: ['id'] })) : ''];
+    full ? h('details', {}, h('summary', {}, `Ingredient and supply stock (${stocked.length} of ${ing.length} have stock recorded)`), table(ing.map(r => ({ id: r.id, name: r.name, on_hand: amt(r.on_hand_base, r.unit) })), r => `#/ingredients/${r.id}`, { hide: ['id'] })) : ''];
 }
 async function costsPage() {
   const have = new Set((await api('/items/recipes?limit=-1&fields=sku')).map(r => r.sku));
   return [h('h2', {}, 'Costs and margin per unit'), h('p', { class: 'muted' }, 'All amounts are per unit. Click a row to open its recipe. Blank cells mean the recipe is missing something (see Overview).'),
-    table((await view('recipe_cost_per_unit')).map(r => ({ sku: r.sku, price: r.sale_price, cost: r.total_cost_per_unit, profit: r.profit_per_unit,
+    table((await view('recipe_cost_per_unit')).map(r => ({ sku: r.sku, price: r.sale_price, cost: r.total_cost_per_unit,
+      cost_without_labour: r.ingredients_per_unit == null || r.packaging_per_unit == null ? null : Math.round((Number(r.ingredients_per_unit) + Number(r.packaging_per_unit)) * 100) / 100,
+      profit: r.profit_per_unit,
       margin_pct: r.margin_pct, ingredients: r.ingredients_per_unit, packaging: r.packaging_per_unit, labour: r.labour_per_unit,
       units_per_batch: r.units_per_batch })), r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`)];
 }
@@ -673,7 +995,7 @@ async function batchPage() {
   } },
   h('div', { class: 'grid' }, fieldRow({ k: 'sku' }, sku), fieldRow({ k: 'units made' }, jars), fieldRow({ k: 'batch ref', hint: 'optional' }, ref)),
   h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Make batch')),
-  h('p', { class: 'muted' }, 'Scales the recipe to the units made and takes ingredients, containers and labels out of stock. Refused if the recipe is incomplete (see Overview).'));
+  h('p', { class: 'muted' }, 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).'));
   return [h('h2', {}, 'Make a batch'), form, h('h3', {}, 'Recent batches'),
     h('p', { class: 'muted' }, 'Click a batch to correct or remove it. ', h('a', { href: '#/stock_batches' }, 'All batches')),
     table(await api('/items/stock_batches?limit=20&sort=-made_at,-id'), r => `#/stock_batches/${r.id}`)];
@@ -720,9 +1042,9 @@ async function route() {
   try {
     const cfg = TABLES[name];
     const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'batch' ? await batchPage()
-      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage()
+      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await recordPage(cfg, name, id) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
-    if (mine === navId) main.replaceChildren(...out);
+    if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
 }
 
