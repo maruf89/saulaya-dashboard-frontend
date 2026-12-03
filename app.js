@@ -293,7 +293,7 @@ const NAV = [
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
 // Admin and editor see every page. This only hides things: the API refuses what a role may not do.
 const ACCESS = { analyst: ['overview', 'report', 'stock'], clerk: ['sell'], maker: ['plans', 'stock'] };
-const canOpen = p => p === 'history' ? me.role === 'admin' : me.role === 'admin' || me.role === 'editor' || (ACCESS[me.role] || []).includes(p);
+const canOpen = p => p === 'plugins' ? pluginsOpen() : p === 'history' ? me.role === 'admin' : me.role === 'admin' || me.role === 'editor' || (ACCESS[me.role] || []).includes(p);
 const isEditor = () => me.role === 'admin' || me.role === 'editor';
 const landing = () => ({ clerk: 'sell', maker: 'plans' })[me.role] || 'overview';
 
@@ -873,7 +873,7 @@ async function recordPage(cfg, table_, id) {
   const heads = kids.map(kid => h('h3', {}, kid.title));
   const boxOf = i => boxes[i].firstChild.firstChild;
   const recipe = cfg.recipe ? await cfg.recipe(id, isNew) : null;
-  const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
+  const panel = isNew ? '' : [cfg.panel ? await cfg.panel(id) : '', await pluginSlot('record.panel', { table: table_, id })];
 
   async function onSave(ev) {
     ev.preventDefault();
@@ -1035,14 +1035,14 @@ async function route() {
   const [page, rawId] = location.hash.slice(2).split('?')[0].split('/');
   const id = rawId && decodeURIComponent(rawId), name = page || landing();
   if (!canOpen(name)) { location.hash = '#/' + landing(); return; }
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === name));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (name === 'plugins' ? location.hash.slice(2).split('?')[0] : name)));
   refCache = {};
   const main = $('#main');
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
     const cfg = TABLES[name];
     const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'batch' ? await batchPage() : name === 'plans' ? await plansPage(id)
-      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'settings' && !id ? await settingsPage()
+      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await recordPage(cfg, name, id) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
@@ -1051,7 +1051,8 @@ async function route() {
 async function shell() {
   try { me = await api('/saulaya/me'); }
   catch (e) { return logout(e.message === 'Not allowed' ? 'This account has no role yet. Ask an admin.' : e.message); }
-  const groups = NAV.map(([group, items]) => [group, items.filter(([p]) => canOpen(p))]).filter(([, items]) => items.length);
+  await loadPlugins();
+  const groups = [...NAV.map(([group, items]) => [group, items.filter(([p]) => canOpen(p))]), ['Plugins', pluginNav()]].filter(([, items]) => items.length);
   $('#app').replaceChildren(h('div', { class: 'shell' },
     h('nav', {}, h('h1', {}, 'Saulaya'), groups.map(([group, items]) => [h('div', { class: 'ng' }, group), items.map(([p, l]) => h('a', { href: '#/' + p, 'data-p': p }, l))]),
       h('div', { class: 'who' }, h('span', {}, me.name), h('small', {}, me.role)),

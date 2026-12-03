@@ -11,7 +11,7 @@ const labelsOn = async () => (await labelsStatus()).enabled;
 function labelsFrame(title, url) {
   const close = () => { view.destroy(); box.close(); box.remove(); removeEventListener('hashchange', close); };
   const body = h('div', { class: 'labelframe' });
-  const box = h('dialog', { class: 'plandialog labelsdialog', 'aria-label': title, oncancel: ev => { ev.preventDefault(); close(); } },
+  const box = h('dialog', { class: 'plandialog plugindialog', 'aria-label': title, oncancel: ev => { ev.preventDefault(); close(); } },
     h('div', { class: 'bar' }, h('h3', {}, title), h('span', { class: 'sp' }), h('button', { type: 'button', 'aria-label': 'Close', onclick: close }, '×')), body);
   document.body.append(box); box.showModal(); addEventListener('hashchange', close);
   const view = LabelLayout.mount(body, url, {

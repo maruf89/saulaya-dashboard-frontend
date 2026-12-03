@@ -239,7 +239,7 @@ tr.editcount input { min-width: 90px; }
 .bar .sp { flex: 1; }
 .bar h3 { margin: 0; }
 .plandialog { width: min(560px, 94vw); max-height: 90vh; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
-.labelsdialog { width: min(1200px, 96vw); height: 92vh; }
+.plugindialog { width: min(1200px, 96vw); height: 92vh; }
 .labelframe { height: calc(92vh - 80px); }
 .labelframe iframe { height: 100%; }
 .plandialog::backdrop { background: rgb(0 0 0 / .45); }
