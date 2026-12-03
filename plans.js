@@ -188,7 +188,15 @@ async function planPage(id) {
         h('label', {}, 'Waste % ', num(() => it.waste_pct, v => planScale(it, 'waste_pct', v), { max: 99.9 })),
         h('label', {}, 'Labour min ', num(() => it.labour_minutes, plain(it, 'labour_minutes')))),
       testers,
-      editable ? h('label', { class: 'lockratios' }, lock, ' Lock ratios', h('small', {}, ' (changing one ingredient changes the others to match)')) : '',
+      editable ? h('div', { class: 'lockratios' }, h('label', { class: 'lockratios' }, lock, ' Lock ratios'),
+        h('button', { type: 'button', onclick: async () => {
+          if (!confirm(`Reset the ingredients of ${it.name} to the recipe, for ${near(it.units)} units?`)) return;
+          try {
+            if (!planReset(it, await planRefs())) return note(`${it.name}: the recipe is incomplete, nothing was reset`, true);
+            changed(); await route(); note('Ingredients reset to the recipe');
+          } catch (e) { note(e.message, true); }
+        } }, 'Reset ratios'),
+        h('small', {}, 'Lock: changing one ingredient changes the others and the units to match.')) : '',
       h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
         h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, l.name, l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
           h('td', { class: 'num' }, material(l, 'amount'), l.unit === 'unit' ? '' : ' ' + l.unit),

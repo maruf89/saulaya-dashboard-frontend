@@ -12,7 +12,7 @@ assert.deepStrictEqual([oil.need, oil.drops], [105, 105 * DROPS_PER_ML]); // dro
 console.log('recipe sums ok');
 
 // ---------- plans ----------
-const { planBlock, planItem, planScale, planRatio, planTotals } = require('./recipe.js');
+const { planBlock, planItem, planScale, planRatio, planReset, planTotals } = require('./recipe.js');
 const refs = {
   products: [{ id: 'p', waste_pct: '5', category_id: 'c' }],
   skus: [{ sku: 'a', product_id: 'p', size_value: '110', size_unit: 'g' }, { sku: 'm', product_id: 'p', size_value: '100', size_unit: 'ml' }],
@@ -62,10 +62,25 @@ assert.deepStrictEqual(tester.lines.map(l => +l.amount.toFixed(4)), [1767.15, 58
 // lock ratios
 const locked = planItem('a', 'A', 10, refs, 'item-0005'), amounts = () => locked.lines.map(l => +l.amount.toFixed(4));
 assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', '1732.5'), true);
-assert.deepStrictEqual(amounts(), [1732.5, 577.5, 10, 10, 20]);
+assert.deepStrictEqual(amounts(), [1732.5, 577.5, 20, 20, 40]);
+assert.deepStrictEqual([locked.units, locked.labour_minutes], [20, 60]);
 assert.strictEqual(+locked.lines[1].drops.toFixed(4), 23.1);
 assert.strictEqual(planRatio(locked, locked.lines[1], 'drops', '11.55'), true);
 assert.deepStrictEqual(amounts(), [866.25, 288.75, 10, 10, 20]);
-for (const v of ['', '0', '-1', 'x', '1e9']) assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', v), false, v);
+assert.strictEqual(locked.units, 10);
+assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', '883.575'), true); // 2% more honey
+assert.deepStrictEqual([locked.units, amounts()], [10.2, [883.575, 294.525, 10, 10, 20]]);
+assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', '866.25'), true);
+assert.strictEqual(locked.units, 10);
+for (const v of ['', '0', '-1', 'x', '1e9', '50']) assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', v), false, v); // 50 g is under one unit
 assert.deepStrictEqual(amounts(), [866.25, 288.75, 10, 10, 20]);
+// reset ratios: the recipe again for this batch's units and waste; packaging and labour stay
+const reset = planItem('a', 'A', 10, refs, 'item-0006'), recipe = JSON.stringify(reset);
+reset.lines[0].amount = 1; reset.lines[1].drops = 99;
+assert.strictEqual(planReset(reset, refs), true);
+assert.strictEqual(JSON.stringify(reset), recipe);
+planScale(reset, 'units', '20'); planScale(reset, 'waste_pct', '10'); reset.lines[2].amount = 25; reset.lines[0].amount = 1;
+planReset(reset, refs);
+assert.deepStrictEqual([reset.units, reset.waste_pct, reset.lines.map(l => +l.amount.toFixed(4))], [20, 10, [1815, 605, 25, 20, 40]]);
+assert.strictEqual(planReset(reset, { ...refs, lines: [] }), false);
 console.log('plan sums ok');

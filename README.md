@@ -44,5 +44,5 @@ Updating later is step 1 again. The files are not fingerprinted; the nginx examp
 ## Notes
 
 - Logins are kept in the browser (local storage), so a refresh or a closed tab does not log you out; they end after the API's refresh-token lifetime (7 days by default) or on Log out. Sales waiting to be sent are kept in the browser (local storage) until the server confirms them, so a dropped connection at the market does not lose a sale.
-- **Plans:** units may have decimals (10.2 = ten jars and some for testers: ingredients for 10.2; jars, lids, labels and stock for 10). Tick **Lock ratios** on a batch and changing one ingredient scales the others; packaging and units stay.
+- **Plans:** units may have decimals (10.2 = ten jars and some for testers: ingredients for 10.2; jars, lids, labels and stock for 10). Tick **Lock ratios** on a batch and changing one ingredient scales the others, the units (e.g. to 10.2) and labour; jars, lids and labels follow the whole units. **Reset ratios** puts the ingredients back to today's recipe for the batch's units and waste %.
 - Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell shows your own sales of the last 24 hours. A clerk can change or delete those; editors and admins can change any.

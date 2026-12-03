@@ -50,12 +50,23 @@ function planScale(item, key, value) {
   item[key] = n;
   return true;
 }
-// Lock ratios: sets one ingredient's amount or drops and moves every other ingredient by the same factor. Packaging stays.
+// Lock ratios: sets one ingredient's amount or drops; the units and everything that goes with them move by the same factor.
 function planRatio(item, line, key, value) {
   const n = String(value).trim() === '' ? NaN : Number(value), f = n / line[key];
-  if (!(n > 0 && line[key] > 0) || item.lines.some(l => l.kind === 'ingredient' && !(l.amount * f <= 1e7 && (l.drops ?? 0) * f <= 1e7))) return false;
-  for (const l of item.lines) if (l.kind === 'ingredient') { l.amount *= f; if (l.drops != null) l.drops *= f; }
+  const units = Math.round(item.units * f * 100) / 100; // 2 decimals, as shown: 10.999999 must not count as 10 jars
+  if (!(n > 0 && line[key] > 0 && units >= 1 && units <= 10000) || item.lines.some(l => !((l.drops ?? 0) * f <= 1e7 && l.amount * f <= 1e7))) return false;
+  const jars = Math.floor(units) / Math.floor(item.units);
+  for (const l of item.lines) { const by = l.kind === 'ingredient' ? f : jars; l.amount *= by; if (l.drops != null) l.drops *= by; }
   line[key] = n; // exactly what was typed
+  item.units = units; item.labour_minutes *= f;
+  return true;
+}
+// Reset ratios: the ingredient amounts of today's recipe, for the batch's units and waste %. Packaging and labour stay.
+function planReset(item, refs) {
+  if (planBlock(item.sku, refs).length) return false;
+  const fresh = planItem(item.sku, item.name, item.units, refs, item.id), f = (100 + item.waste_pct) / (100 + fresh.waste_pct);
+  const mine = fresh.lines.filter(l => l.kind === 'ingredient').map(l => ({ ...l, amount: l.amount * f, drops: l.drops == null ? null : l.drops * f }));
+  item.lines = [...mine, ...item.lines.filter(l => l.kind !== 'ingredient')];
   return true;
 }
 // Materials added up across batches. todo leaves out the batches already made.
@@ -73,4 +84,4 @@ function planTotals(items) {
   const rank = r => (r.kind === 'ingredient' ? 0 : 1);
   return { rows: [...rows.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)), labour };
 }
-if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planTotals };
+if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
