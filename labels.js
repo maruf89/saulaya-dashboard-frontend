@@ -32,11 +32,13 @@ async function labelsDialog(planId) {
       `No artwork for ${r.sku}. ${isEditor() ? 'Add it in Settings › Label Layout.' : 'Ask an editor to add it.'}`)));
     const qty = h('input', { type: 'number', min: 1, max: 100000, step: 1, required: true, value: r.units, 'aria-label': `Labels for ${r.name}` });
     const vars = r.variables.map(v => h('label', {}, v.name + ' ', h('input', { type: 'text', maxlength: 100, value: v.value, placeholder: v.known ? '' : 'type it', 'data-v': v.name })));
-    const box = h('input', { type: 'checkbox', 'aria-label': `Print labels for ${r.name}`, onchange: () => {
+    const sync = () => {
       if (box.checked) picked.set(r.item, { r, qty, vars: detail }); else picked.delete(r.item);
       detail.hidden = !box.checked; tally();
-    } });
-    const detail = h('div', { class: 'batchnums', hidden: true }, h('label', {}, 'Labels ', qty), vars);
+    };
+    const box = h('input', { type: 'checkbox', 'aria-label': `Print labels for ${r.name}`, onchange: sync });
+    const detail = h('div', { class: 'batchnums' }, h('label', {}, 'Labels ', qty), vars);
+    box.checked = true; sync(); // starts ticked, in the same state a tick would give
     return h('div', { class: 'planrow' }, h('div', { class: 'pick' }, box), h('div', {},
       h('div', {}, r.name, r.made ? h('span', { class: 'tag' }, 'made') : ''),
       h('small', {}, r.artwork.name, r.artwork.ambiguous ? ' · several artworks match, the first is used' : ''), detail));
