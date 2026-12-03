@@ -54,15 +54,17 @@
         h('div', {}, r.name, r.made ? h('span', { class: 'tag' }, 'made') : ''),
         h('small', {}, r.artwork.name, r.artwork.ambiguous ? ' · several artworks match, the first is used' : '', ` · ${r.labelStock} labels in stock`), detail));
     };
+    const fillBox = h('input', { type: 'checkbox' }); fillBox.checked = true;
+    const fillRow = (ctx.status.features || []).includes('fillers') ? h('label', {}, fillBox, ' Fill leftover space with extra labels') : '';
     const form = h('form', { onsubmit: async ev => {
       ev.preventDefault(); go.disabled = true;
       const lines = [...picked.values()].map(({ r, qty, vars }) => ({ item: r.item, quantity: Number(qty.value),
         variables: Object.fromEntries([...vars.querySelectorAll('[data-v]')].map(i => [i.dataset.v, i.value.trim()])) }));
-      try { const { id, url } = await ctx.api(`/plans/${planId}/open`, { method: 'POST', body: { lines } }); d.close(); await frameDialog(ctx, 'Label Layout', url, id); }
+      try { const { id, url } = await ctx.api(`/plans/${planId}/open`, { method: 'POST', body: { lines, ...(fillRow && { fill: fillBox.checked }) } }); d.close(); await frameDialog(ctx, 'Label Layout', url, id); }
       catch (e) { go.disabled = false; status.textContent = e.message; }
     } },
     h('p', { class: 'muted' }, 'Tick the batches to print. Date and batch reference come from the batch; check them, and fill in anything the artwork needs.'), status,
-    h('div', { class: 'planrows' }, rows.map(row)),
+    h('div', { class: 'planrows' }, rows.map(row)), fillRow,
     h('div', { class: 'actions' }, h('span', { class: 'sp' }), go));
     tally();
     const d = ctx.dialog('Prepare labels', form);
