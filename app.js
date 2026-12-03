@@ -74,12 +74,16 @@ async function doRefresh() {
   setTokens((await r.json()).data);
   return true;
 }
-async function api(path, opts = {}, retry = true) {
-  const r = await fetch(API + path, { ...opts,
-    headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
-  if (r.status === 401 && retry && await refresh()) return api(path, opts, false);
+// fetch with the login attached; after a 401 the login is refreshed once and the request sent again
+async function authFetch(url, opts = {}, headers = {}) {
+  const send = () => fetch(url, { ...opts, headers: { ...headers, ...(tok ? { Authorization: 'Bearer ' + tok } : {}) } });
+  let r = await send();
+  if (r.status === 401 && await refresh()) r = await send();
   if (r.status === 401 && tok) { logout(); throw new Error('Signed out, please log in again'); }
+  return r;
+}
+async function api(path, opts = {}) {
+  const r = await authFetch(API + path, { ...opts, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) }, { 'Content-Type': 'application/json' });
   if (r.status === 204) return null;
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -874,7 +878,7 @@ async function recordPage(cfg, table_, id) {
   const boxOf = i => boxes[i].firstChild.firstChild;
   const recipe = cfg.recipe ? await cfg.recipe(id, isNew) : null;
   const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
-  const pluginPanels = isNew ? [] : await pluginSlot('record.panel', { table: table_, id }); // below the form, outside it
+  const pluginPanels = isNew ? [] : pluginSlotLater('record.panel', { table: table_, id }); // below the form, outside it; a slow plugin does not hold the page
 
   async function onSave(ev) {
     ev.preventDefault();

@@ -45,7 +45,13 @@ function pluginDialog(title, node, { onClose } = {}) {
 }
 
 const pluginCtx = p => ({ id: p.id, me, h, note, status: p.status, dialog: pluginDialog,
-  api: (path, opts) => api('/saulaya/plugins/' + p.id + path, opts) });
+  api: (path, opts) => api('/saulaya/plugins/' + p.id + path, opts),
+  // a file (e.g. a PDF) from the plugin's endpoints as a Blob, with the same login refresh as api()
+  file: async (path, opts) => {
+    const r = await authFetch(API + '/saulaya/plugins/' + p.id + path, opts);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The file could not be loaded');
+    return r.blob();
+  } });
 
 const pluginWarn = (p, e) => h('p', { class: 'warnText' }, `${p.name}: ${e && e.message || e}`);
 
@@ -64,10 +70,18 @@ async function pluginSlot(slot, args = {}) {
   for (const p of pluginList) {
     const mine = p.contributes.filter(c => c.slot === slot && (slot !== 'record.panel' || c.table === args.table));
     if (!mine.length) continue;
-    out.push(...await pluginRender(p, slot === 'record.panel' ? m => m.panels?.[args.table] : m => m.actions?.plan, args.table ? { id: args.id } : { planId: args.planId }));
+    out.push(...await pluginRender(p, slot === 'record.panel' ? m => m.panels?.[args.table] : m => m.actions?.plan, args.table ? { id: args.id } : { planId: args.planId, dirty: args.dirty }));
   }
   return out;
 }
+// the slot's nodes in a box filled when they are ready, so the page around it renders at once
+function pluginSlotLater(slot, args) {
+  const box = h('div', { class: 'pluginslot' });
+  pluginSlot(slot, args).then(nodes => box.replaceChildren(...nodes), e => box.replaceChildren(h('p', { class: 'warnText' }, e.message)));
+  return box;
+}
+// a status message that already says what is wrong ("Not set up: ...", "... is not reachable") is shown as it is
+const pluginProblem = s => /\bnot (set up|reachable)\b/i.test(s.message || '') ? s.message : 'Not reachable: ' + s.message;
 
 function pluginSettingsForm(p) {
   const { schema, values } = p.settings;
@@ -95,7 +109,7 @@ async function pluginsPage(rest = []) {
   if (!id) {
     if (!pluginsOverview()) return [h('p', {}, 'Page not found')];
     return [h('h2', {}, 'Plugins'), pluginList.map(p => h('div', { class: 'card' }, h('h3', {}, p.name),
-      h('p', { class: p.status.ok ? 'muted' : 'warnText' }, p.status.ok ? 'Connected' : 'Not reachable: ' + p.status.message),
+      h('p', { class: p.status.ok ? 'muted' : 'warnText' }, p.status.ok ? 'Connected' : pluginProblem(p.status)),
       p.settings ? pluginSettingsForm(p) : ''))];
   }
   const hit = pluginNavItems().find(({ p, c }) => p.id === id && c.page === page);

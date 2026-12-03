@@ -188,7 +188,7 @@ async function planPage(id) {
 
   const cards = doc.data.items.map(batchCard);
   drawTotals(); showDirty();
-  return [h('div', { class: 'bar head' }, h('h2', {}, h('a', { class: 'crumb', href: '#/plans' }, 'Plans'), ' › ', isNew ? 'New' : saved.name), h('span', { class: 'sp' }), isNew ? '' : await pluginSlot('plan.action', { planId: id }),
+  return [h('div', { class: 'bar head' }, h('h2', {}, h('a', { class: 'crumb', href: '#/plans' }, 'Plans'), ' › ', isNew ? 'New' : saved.name), h('span', { class: 'sp' }), isNew ? '' : await pluginSlot('plan.action', { planId: id, dirty: () => !!planDrafts.get(id) }),
     edit ? [saveBtn, discard, isNew ? '' : h('button', { type: 'button', class: 'danger', onclick: remove }, 'Delete')] : ''),
     dropped ? h('p', { class: 'note err' }, 'This plan was changed after your unsaved edits, so they were discarded.') : '',
     h('div', { class: 'card' },
