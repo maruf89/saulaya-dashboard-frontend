@@ -8,18 +8,20 @@ const pluginFailed = new Set(); // ids whose script did not load
 
 Saulaya.registerPlugin = (id, mod) => { pluginReg[id] = mod || {}; };
 
+const pluginLoaded = new Map(); // id -> Promise<boolean>; a script is injected once per page load, so plugin code never runs twice
 function loadScript(id) {
-  return new Promise(resolve => {
+  if (!pluginLoaded.has(id)) pluginLoaded.set(id, new Promise(resolve => {
     const s = document.createElement('script');
     s.src = 'plugins/' + encodeURIComponent(id) + '/plugin.js';
     s.onload = () => resolve(true);
     s.onerror = () => { s.remove(); resolve(false); };
     document.head.append(s);
-  });
+  }));
+  return pluginLoaded.get(id);
 }
 
 async function loadPlugins() {
-  pluginFailed.clear();
+  pluginFailed.clear(); pluginList = []; // registrations stay (their code ran once) but only the new list's plugins render
   try { pluginList = await api('/saulaya/plugins'); } catch { pluginList = []; } // no plugin list must not stop the app
   await Promise.all(pluginList.map(async p => { if (!(await loadScript(p.id))) pluginFailed.add(p.id); }));
 }
@@ -90,6 +92,7 @@ function pluginSettingsForm(p) {
 async function pluginsPage(rest = []) {
   const [id, page] = rest;
   if (!id) {
+    if (!pluginsOverview()) return [h('p', {}, 'Page not found')];
     return [h('h2', {}, 'Plugins'), pluginList.map(p => h('div', { class: 'card' }, h('h3', {}, p.name),
       h('p', { class: p.status.ok ? 'muted' : 'warnText' }, p.status.ok ? 'Connected' : 'Not reachable: ' + p.status.message),
       p.settings ? pluginSettingsForm(p) : ''))];

@@ -873,7 +873,8 @@ async function recordPage(cfg, table_, id) {
   const heads = kids.map(kid => h('h3', {}, kid.title));
   const boxOf = i => boxes[i].firstChild.firstChild;
   const recipe = cfg.recipe ? await cfg.recipe(id, isNew) : null;
-  const panel = isNew ? '' : [cfg.panel ? await cfg.panel(id) : '', await pluginSlot('record.panel', { table: table_, id })];
+  const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
+  const pluginPanels = isNew ? [] : await pluginSlot('record.panel', { table: table_, id }); // below the form, outside it
 
   async function onSave(ev) {
     ev.preventDefault();
@@ -938,7 +939,7 @@ async function recordPage(cfg, table_, id) {
   }
   return [h('div', { class: 'bar head' }, h('h2', {}, h('a', { class: 'crumb', href: `#/${table_}` }, cfg.title), ' › ', isNew ? 'New' : rec.name || id),
     h('span', { class: 'sp' }), hasLang ? h('label', { class: 'lang' }, h('span', { class: 'muted' }, 'Language'), picker) : ''),
-    formEl];
+    formEl, pluginPanels];
 }
 
 async function overviewPage() {
