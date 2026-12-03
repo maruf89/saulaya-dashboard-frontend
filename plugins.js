@@ -35,8 +35,9 @@ function pluginNav() {
     ...pluginNavItems().map(({ p, c }) => [`plugins/${p.id}/${c.page}`, c.label])];
 }
 
-function pluginDialog(title, node) {
-  const close = () => { box.close(); box.remove(); removeEventListener('hashchange', close); };
+function pluginDialog(title, node, { onClose } = {}) {
+  let done = false;
+  const close = () => { if (done) return; done = true; box.close(); box.remove(); removeEventListener('hashchange', close); if (onClose) onClose(); };
   const box = h('dialog', { class: 'plandialog plugindialog', 'aria-label': title, oncancel: ev => { ev.preventDefault(); close(); } },
     h('div', { class: 'bar' }, h('h3', {}, title), h('span', { class: 'sp' }), h('button', { type: 'button', 'aria-label': 'Close', onclick: close }, '×')), node);
   document.body.append(box); box.showModal(); addEventListener('hashchange', close);

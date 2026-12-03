@@ -18,8 +18,10 @@
     });
   }
   async function frameDialog(ctx, title, url) {
-    const box = ctx.h('div', { class: 'labelframe' }), d = ctx.dialog(title, box);
-    try { await mountFrame(ctx, box, url); } catch (e) { d.close(); throw e; }
+    let view;
+    const box = ctx.h('div', { class: 'labelframe' }), d = ctx.dialog(title, box, { onClose: () => view && view.destroy() });
+    try { view = await mountFrame(ctx, box, url); } catch (e) { d.close(); throw e; }
+    if (!document.body.contains(box)) view.destroy(); // closed while loading
   }
 
   // Plan page dialog: choose batches, check quantities and the text each artwork needs, open in Label Layout
@@ -66,7 +68,8 @@
     pages: {
       library: async ctx => {
         const box = ctx.h('div', { class: 'labelframe' });
-        await mountFrame(ctx, box, (await ctx.api('/library', { method: 'POST', body: {} })).url);
+        const view = await mountFrame(ctx, box, (await ctx.api('/library', { method: 'POST', body: {} })).url);
+        addEventListener('hashchange', () => view.destroy(), { once: true }); // leaving the page
         return box;
       },
     },
