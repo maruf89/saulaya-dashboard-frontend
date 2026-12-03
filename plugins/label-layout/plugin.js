@@ -11,16 +11,22 @@
   });
 
   // the plugin's screens in a frame inside `box`; the link was one-time
-  async function mountFrame(ctx, box, url) {
+  // jobId: the job this frame shows, so an export can be recorded in label stock (none for the library)
+  async function mountFrame(ctx, box, url, jobId) {
     await loadEmbed();
     return LabelLayout.mount(box, url, {
-      onExported: ({ pages, labels }) => ctx.note(`PDF saved: ${labels} label${labels === 1 ? '' : 's'} on ${pages} sheet${pages === 1 ? '' : 's'}`),
+      onExported: async ({ pages, labels }) => {
+        const sheets = `${labels} label${labels === 1 ? '' : 's'} on ${pages} sheet${pages === 1 ? '' : 's'}`;
+        if (!jobId) return ctx.note(`PDF saved: ${sheets}`);
+        try { await ctx.api(`/jobs/${encodeURIComponent(jobId)}/sync`, { method: 'POST' }); ctx.note(`PDF saved: ${sheets}, recorded in label stock`); }
+        catch (e) { ctx.note(`PDF saved: ${sheets}. Not recorded in label stock: ${e.message}`, true); }
+      },
     });
   }
-  async function frameDialog(ctx, title, url) {
+  async function frameDialog(ctx, title, url, jobId) {
     let view;
     const box = ctx.h('div', { class: 'labelframe' }), d = ctx.dialog(title, box, { onClose: () => view && view.destroy() });
-    try { view = await mountFrame(ctx, box, url); } catch (e) { d.close(); throw e; }
+    try { view = await mountFrame(ctx, box, url, jobId); } catch (e) { d.close(); throw e; }
     if (!document.body.contains(box)) view.destroy(); // closed while loading
   }
 
@@ -46,13 +52,13 @@
       box.checked = true; sync(); // starts ticked, in the same state a tick would give
       return h('div', { class: 'planrow' }, h('div', { class: 'pick' }, box), h('div', {},
         h('div', {}, r.name, r.made ? h('span', { class: 'tag' }, 'made') : ''),
-        h('small', {}, r.artwork.name, r.artwork.ambiguous ? ' · several artworks match, the first is used' : ''), detail));
+        h('small', {}, r.artwork.name, r.artwork.ambiguous ? ' · several artworks match, the first is used' : '', ` · ${r.labelStock} labels in stock`), detail));
     };
     const form = h('form', { onsubmit: async ev => {
       ev.preventDefault(); go.disabled = true;
       const lines = [...picked.values()].map(({ r, qty, vars }) => ({ item: r.item, quantity: Number(qty.value),
         variables: Object.fromEntries([...vars.querySelectorAll('[data-v]')].map(i => [i.dataset.v, i.value.trim()])) }));
-      try { const { url } = await ctx.api(`/plans/${planId}/open`, { method: 'POST', body: { lines } }); d.close(); await frameDialog(ctx, 'Label Layout', url); }
+      try { const { id, url } = await ctx.api(`/plans/${planId}/open`, { method: 'POST', body: { lines } }); d.close(); await frameDialog(ctx, 'Label Layout', url, id); }
       catch (e) { go.disabled = false; status.textContent = e.message; }
     } },
     h('p', { class: 'muted' }, 'Tick the batches to print. Date and batch reference come from the batch; check them, and fill in anything the artwork needs.'), status,
@@ -75,11 +81,39 @@
     },
     panels: {
       skus: async (ctx, { id }) => {
-        const h = ctx.h, { artwork, ambiguous } = await ctx.api(`/sku/${encodeURIComponent(id)}`);
+        const build = async () => {
+        const h = ctx.h, d = await ctx.api(`/sku/${encodeURIComponent(id)}`), { artwork, ambiguous, stock, history } = d;
         const open = label => isEditor() ? h('button', { type: 'button', onclick: () => openLibrary(ctx, id).catch(e => ctx.note(e.message, true)) }, label) : '';
-        return h('div', { class: 'card' }, h('h3', {}, 'Label artwork'),
-          artwork ? h('p', {}, `${artwork.name} (layer ${artwork.layer})`, ambiguous ? ' · several artworks match; the first is used' : '', ' ', open('Open in Label Layout'))
-            : h('p', { class: 'muted' }, 'No label artwork for this SKU ', open('Add label artwork')));
+        const day = at => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        const minus = n => `${n < 0 ? '−' : ''}${Math.abs(n)}`;
+        const line = stock.expected < 0 ? `${minus(stock.expected)}: count them` : `${stock.expected} expected`;
+        const parts = stock.base ? [stock.base.by ? `counted ${stock.base.count} on ${day(stock.base.at)}` : `since ${day(stock.base.at)}`, `+${stock.printed} printed`, `−${stock.used} used`] : [];
+        // a PDF opens in a new tab from a blob URL; the window is opened first so the click still counts
+        const view = async () => {
+          const w = window.open('', '_blank');
+          try {
+            const r = await fetch(`${API}/saulaya/plugins/${ctx.id}/sku/${encodeURIComponent(id)}/preview`, { headers: { Authorization: 'Bearer ' + tok } });
+            if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The label could not be made');
+            w.location = URL.createObjectURL(await r.blob());
+          } catch (e) { if (w) w.close(); ctx.note(e.message, true); }
+        };
+        const counted = h('input', { type: 'number', min: 0, max: 100000, step: 1, required: true, 'aria-label': 'Labels counted', value: stock.base ? Math.max(0, stock.expected) : '' });
+        const list = h('ul', {}, history.map(x => h('li', {}, `${day(x.at)} · ${x.by === ctx.me.id ? 'you · ' : ''}`,
+          x.kind === 'count' ? `counted ${x.count}` : `printed ${x.required + x.extra + x.fillers} (${x.required} needed, ${x.extra} extra, ${x.fillers} fillers)${x.plan ? ` for plan ${x.plan}` : ''}`)));
+        const card = h('div', { class: 'card' }, h('h3', {}, 'Label artwork'),
+          artwork ? h('p', {}, `${artwork.name} (layer ${artwork.layer})`, ambiguous ? ' · several artworks match; the first is used' : '', ' ', open('Open in Label Layout'),
+              d.canPreview ? h('button', { type: 'button', onclick: view }, 'View label') : '')
+            : h('p', { class: 'muted' }, 'No label artwork for this SKU ', open('Add label artwork')),
+          h('p', { class: stock.expected < 0 ? 'warnText' : '' }, h('strong', {}, 'Labels in stock: '), line, parts.length ? ` · ${parts.join(', ')}` : ''),
+          h('form', { onsubmit: async ev => {
+            ev.preventDefault();
+            try { await ctx.api(`/sku/${encodeURIComponent(id)}/count`, { method: 'PUT', body: { count: Number(counted.value) } }); ctx.note('Count saved'); card.replaceWith(await build()); }
+            catch (e) { ctx.note(e.message, true); }
+          } }, h('label', {}, 'Counted ', counted), ' ', h('button', { type: 'submit' }, 'Save')),
+          history.length ? list : '');
+        return card;
+        };
+        return build();
       },
     },
     actions: {
