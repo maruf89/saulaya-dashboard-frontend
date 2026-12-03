@@ -31,7 +31,7 @@ async function planDialog(stock) {
     };
     const number = () => {
       const usual = Number(refs.recipes.find(r => r.sku === s.sku).units_per_batch);
-      const input = h('input', { type: 'number', min: 1, max: 10000, step: 1, required: true, value: Math.max(1, Math.round(usual)), 'aria-label': `Units of ${skuLabel(s)} to make` });
+      const input = h('input', { type: 'number', min: 1, max: 10000, step: 'any', required: true, value: Math.max(1, near(usual)), 'aria-label': `Units of ${skuLabel(s)} to make` });
       picked.set(s.sku, { s, input }); tally();
       pick.replaceChildren(input, h('button', { type: 'button', 'aria-label': `Remove ${skuLabel(s)}`, onclick: plus }, '×'));
       input.focus(); input.select();
@@ -156,6 +156,15 @@ async function planPage(id) {
     };
     const plain = (o, k) => v => { const n = v.trim() === '' ? NaN : Number(v); if (!(n >= 0 && n <= 1e7)) return false; o[k] = n; return true; };
     const drops = it.lines.some(l => l.drops != null);
+    const lock = h('input', { type: 'checkbox' });
+    // an amount or drops cell; with Lock ratios ticked, an ingredient moves all the others
+    const material = (l, k) => num(() => l[k], v => lock.checked && l.kind === 'ingredient' ? planRatio(it, l, k, v) : plain(l, k)(v), { 'aria-label': `${l.name} ${k}` });
+    const testers = h('p', { class: 'hint' });
+    const showTesters = () => {
+      testers.hidden = Number.isInteger(it.units);
+      testers.textContent = `Stock gets ${Math.floor(it.units)} units. The extra ${near(it.units - Math.floor(it.units))} uses ingredients only (testers).`;
+    };
+    showTesters(); refresh.push(showTesters);
     const make = h('button', { class: 'primary', type: 'button', onclick: async () => {
       const need = planTotals([it]).rows.filter(r => r.todo - (stock[r.ingredient_id] || 0) > 0.00005).map(r => r.name);
       const ref = prompt(`Mark ${it.name} × ${it.units} as made?\nThis adds the stock and takes out the materials. It cannot be undone here.\n${need.length ? `\nShort of: ${need.join(', ')}\n` : ''}\nBatch ref (optional):`, '');
@@ -175,13 +184,15 @@ async function planPage(id) {
           onclick: () => { doc.data.items = doc.data.items.filter(i => i !== it); changed(); route(); } }, 'Remove') : ''),
       it.made ? h('p', { class: 'muted' }, `Made ${when(new Date(it.made.at))}${saved?.users[it.made.user_id] ? ' by ' + saved.users[it.made.user_id] : ''}`) : '',
       h('div', { class: 'batchnums' },
-        h('label', {}, 'Units ', num(() => it.units, v => planScale(it, 'units', v), { min: 1, max: 10000, step: 1 })),
+        h('label', {}, 'Units ', num(() => it.units, v => planScale(it, 'units', v), { min: 1, max: 10000 })),
         h('label', {}, 'Waste % ', num(() => it.waste_pct, v => planScale(it, 'waste_pct', v), { max: 99.9 })),
         h('label', {}, 'Labour min ', num(() => it.labour_minutes, plain(it, 'labour_minutes')))),
+      testers,
+      editable ? h('label', { class: 'lockratios' }, lock, ' Lock ratios', h('small', {}, ' (changing one ingredient changes the others to match)')) : '',
       h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
         h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, l.name, l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
-          h('td', { class: 'num' }, num(() => l.amount, plain(l, 'amount'), { 'aria-label': `${l.name} amount` }), l.unit === 'unit' ? '' : ' ' + l.unit),
-          drops ? h('td', { class: 'num' }, l.drops == null ? '' : num(() => l.drops, plain(l, 'drops'), { 'aria-label': `${l.name} drops` })) : ''))))),
+          h('td', { class: 'num' }, material(l, 'amount'), l.unit === 'unit' ? '' : ' ' + l.unit),
+          drops ? h('td', { class: 'num' }, l.drops == null ? '' : material(l, 'drops')) : ''))))),
       it.recipe_notes ? [h('h4', {}, 'Recipe notes'), text(it.recipe_notes)] : '',
       notes(it, it.id));
   }

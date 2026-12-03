@@ -30,22 +30,32 @@ function planBlock(sku, refs) {
 // One batch of a plan: a copy of today's numbers, unrounded. Only for a SKU with nothing blocked.
 function planItem(sku, name, units, refs, id) {
   const { k, prod, r, mine, ing, label } = planParts(sku, refs);
+  const jars = Math.floor(units); // the .2 of 10.2 is for testers: ingredients, but no jar, lid or label
   const waste = Number(prod.waste_pct) || 0, b = recipeBatch(mine, units, Number(k.size_value), waste);
   const pack = (kind, i, amount) => (i && amount > 0 ? [{ ingredient_id: i, name: ing(i)?.name ?? String(i), unit: 'unit', amount, drops: null, kind }] : []);
   return { id, sku, name, units, waste_pct: waste, labour_minutes: (Number(r.labour_minutes_per_batch) || 0) * units / Number(r.units_per_batch),
     recipe_notes: r.notes || '', notes: '', maker_notes: '',
     lines: [...b.lines.map(l => ({ ingredient_id: l.ingredient_id, name: ing(l.ingredient_id).name, unit: k.size_unit, amount: l.need,
       drops: l.exactDrops, kind: 'ingredient' })),
-    ...pack('container', r.jar_ingredient_id, units), ...pack('lid', r.lid_ingredient_id, units), ...pack('label', label, units * (Number(r.labels_per_unit) || 0))] };
+    ...pack('container', r.jar_ingredient_id, jars), ...pack('lid', r.lid_ingredient_id, jars), ...pack('label', label, jars * (Number(r.labels_per_unit) || 0))] };
 }
 // Changes units or waste % and rescales the batch from its current numbers, so hand edits keep their proportion.
 function planScale(item, key, value) {
   const n = String(value).trim() === '' ? NaN : Number(value), units = key === 'units';
-  if (units ? !(Number.isInteger(n) && n >= 1 && n <= 10000) : !(n >= 0 && n < 100)) return false;
+  if (units ? !(n >= 1 && n <= 10000) : !(n >= 0 && n < 100)) return false;
   const f = units ? n / item.units : (100 + n) / (100 + item.waste_pct);
-  for (const l of item.lines) if (units || l.kind === 'ingredient') { l.amount *= f; if (l.drops != null) l.drops *= f; }
+  const jars = units ? Math.floor(n) / Math.floor(item.units) : 1; // packaging follows whole jars only
+  for (const l of item.lines) if (units || l.kind === 'ingredient') { const by = l.kind === 'ingredient' ? f : jars; l.amount *= by; if (l.drops != null) l.drops *= by; }
   if (units) item.labour_minutes *= f;
   item[key] = n;
+  return true;
+}
+// Lock ratios: sets one ingredient's amount or drops and moves every other ingredient by the same factor. Packaging stays.
+function planRatio(item, line, key, value) {
+  const n = String(value).trim() === '' ? NaN : Number(value), f = n / line[key];
+  if (!(n > 0 && line[key] > 0) || item.lines.some(l => l.kind === 'ingredient' && !(l.amount * f <= 1e7 && (l.drops ?? 0) * f <= 1e7))) return false;
+  for (const l of item.lines) if (l.kind === 'ingredient') { l.amount *= f; if (l.drops != null) l.drops *= f; }
+  line[key] = n; // exactly what was typed
   return true;
 }
 // Materials added up across batches. todo leaves out the batches already made.
@@ -63,4 +73,4 @@ function planTotals(items) {
   const rank = r => (r.kind === 'ingredient' ? 0 : 1);
   return { rows: [...rows.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)), labour };
 }
-if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planTotals };
+if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planTotals };

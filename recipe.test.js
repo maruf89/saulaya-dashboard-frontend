@@ -12,7 +12,7 @@ assert.deepStrictEqual([oil.need, oil.drops], [105, 105 * DROPS_PER_ML]); // dro
 console.log('recipe sums ok');
 
 // ---------- plans ----------
-const { planBlock, planItem, planScale, planTotals } = require('./recipe.js');
+const { planBlock, planItem, planScale, planRatio, planTotals } = require('./recipe.js');
 const refs = {
   products: [{ id: 'p', waste_pct: '5', category_id: 'c' }],
   skus: [{ sku: 'a', product_id: 'p', size_value: '110', size_unit: 'g' }, { sku: 'm', product_id: 'p', size_value: '100', size_unit: 'ml' }],
@@ -43,7 +43,7 @@ assert.deepStrictEqual(item.lines.map(l => +l.amount.toFixed(4)), [+(1000 * 110 
 assert.strictEqual(+item.lines[1].drops.toFixed(4), 24.2);
 assert.strictEqual(item.labour_minutes, 60); // waste changes ingredients only
 const kept = JSON.stringify(item);
-for (const [k, v] of [['units', ''], ['units', '0'], ['units', '1.5'], ['units', '10001'], ['units', 'x'], ['waste_pct', ''], ['waste_pct', '-1'], ['waste_pct', '100']])
+for (const [k, v] of [['units', ''], ['units', '0'], ['units', '0.5'], ['units', '10001'], ['units', 'x'], ['waste_pct', ''], ['waste_pct', '-1'], ['waste_pct', '100']])
   assert.strictEqual(planScale(item, k, v), false, `${k}=${v}`);
 assert.strictEqual(JSON.stringify(item), kept);
 
@@ -53,4 +53,19 @@ const totals = planTotals([one, two]);
 assert.deepStrictEqual(totals.rows.map(r => [r.name, r.unit, +r.total.toFixed(2), +r.todo.toFixed(2)]), [['Honey', 'g', 1732.5, 866.25], ['Oil', 'g', 577.5, 288.75],
   ['Jar', 'unit', 20, 10], ['Label', 'unit', 40, 20], ['Lid', 'unit', 20, 10]]);
 assert.deepStrictEqual(totals.labour, { total: 60, todo: 30 });
+// part jars: ingredients for 10.2, packaging for 10
+const tester = planItem('a', 'A', 10.2, refs, 'item-0004');
+assert.deepStrictEqual(tester.lines.map(l => +l.amount.toFixed(4)), [883.575, 294.525, 10, 10, 20]);
+assert.strictEqual(planScale(tester, 'units', '20.4'), true);
+assert.deepStrictEqual(tester.lines.map(l => +l.amount.toFixed(4)), [1767.15, 589.05, 20, 20, 40]);
+
+// lock ratios
+const locked = planItem('a', 'A', 10, refs, 'item-0005'), amounts = () => locked.lines.map(l => +l.amount.toFixed(4));
+assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', '1732.5'), true);
+assert.deepStrictEqual(amounts(), [1732.5, 577.5, 10, 10, 20]);
+assert.strictEqual(+locked.lines[1].drops.toFixed(4), 23.1);
+assert.strictEqual(planRatio(locked, locked.lines[1], 'drops', '11.55'), true);
+assert.deepStrictEqual(amounts(), [866.25, 288.75, 10, 10, 20]);
+for (const v of ['', '0', '-1', 'x', '1e9']) assert.strictEqual(planRatio(locked, locked.lines[0], 'amount', v), false, v);
+assert.deepStrictEqual(amounts(), [866.25, 288.75, 10, 10, 20]);
 console.log('plan sums ok');

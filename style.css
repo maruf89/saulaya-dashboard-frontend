@@ -274,3 +274,5 @@ button.quick:disabled { opacity: .45; cursor: default; }
   .qty button { width: 56px; }
   .qty input, .qty button { min-height: 48px; }
 }
+.lockratios { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; margin: .5em 0; }
+.lockratios input { width: auto; }
