@@ -10,3 +10,47 @@ assert.deepStrictEqual(['kg', 'g', 'l', 'ml', 'unit', null].map(unitFamily), ['g
 const oil = recipeBatch([{ amount: 140 / DROPS_PER_ML, drops: 140 }], 10, 10, 5).lines[0];
 assert.deepStrictEqual([oil.need, oil.drops], [105, 105 * DROPS_PER_ML]); // drops stay 20 to the ml after scaling
 console.log('recipe sums ok');
+
+// ---------- plans ----------
+const { planBlock, planItem, planScale, planTotals } = require('./recipe.js');
+const refs = {
+  products: [{ id: 'p', waste_pct: '5', category_id: 'c' }],
+  skus: [{ sku: 'a', product_id: 'p', size_value: '110', size_unit: 'g' }, { sku: 'm', product_id: 'p', size_value: '100', size_unit: 'ml' }],
+  recipes: [{ sku: 'a', units_per_batch: '10', jar_ingredient_id: 3, lid_ingredient_id: 4, label_ingredient_id: null, labels_per_unit: '2', labour_minutes_per_batch: '30', notes: 'Warm gently' },
+    { sku: 'm', units_per_batch: '10', jar_ingredient_id: null, label_ingredient_id: 5, labels_per_unit: 1 }],
+  lines: [{ product_id: 'p', ingredient_id: 1, amount: '500', drops: '20' }, { product_id: 'p', ingredient_id: 2, amount: '1500', drops: null }],
+  ingredients: [[1, 'Oil', 'g'], [2, 'Honey', 'kg'], [3, 'Jar', 'unit'], [4, 'Lid', 'unit'], [5, 'Label', 'unit']].map(([id, name, pack_unit]) => ({ id, name, pack_unit })),
+  categories: [{ id: 'c', label_ingredient_id: 5 }],
+};
+assert.deepStrictEqual(planBlock('a', refs), []); // label taken from the category
+assert.deepStrictEqual(planBlock('nope', refs), ['a recipe']);
+assert.deepStrictEqual(planBlock('m', refs), ['a container', 'unit mismatch: Honey, Oil not measured in ml']);
+assert.deepStrictEqual(planBlock('a', { ...refs, lines: [] }), ['a recipe on the product']);
+
+const item = planItem('a', 'Nectar (110 g)', 10, refs, 'item-0001');
+assert.deepStrictEqual([item.id, item.sku, item.name, item.units, item.waste_pct, item.labour_minutes, item.recipe_notes, item.notes, item.maker_notes],
+  ['item-0001', 'a', 'Nectar (110 g)', 10, 5, 30, 'Warm gently', '', '']);
+const view = it => it.lines.map(l => [l.kind, l.name, l.unit, +l.amount.toFixed(4), l.drops == null ? null : +l.drops.toFixed(4)]);
+assert.deepStrictEqual(view(item), [['ingredient', 'Honey', 'g', 866.25, null], ['ingredient', 'Oil', 'g', 288.75, 11.55],
+  ['container', 'Jar', 'unit', 10, null], ['lid', 'Lid', 'unit', 10, null], ['label', 'Label', 'unit', 20, null]]);
+
+assert.strictEqual(planScale(item, 'units', '20'), true);
+assert.deepStrictEqual([item.units, item.labour_minutes], [20, 60]);
+assert.deepStrictEqual(item.lines.map(l => +l.amount.toFixed(4)), [1732.5, 577.5, 20, 20, 40]);
+item.lines[0].amount = 1000; // a hand edit
+planScale(item, 'waste_pct', '10');
+assert.deepStrictEqual(item.lines.map(l => +l.amount.toFixed(4)), [+(1000 * 110 / 105).toFixed(4), 605, 20, 20, 40]);
+assert.strictEqual(+item.lines[1].drops.toFixed(4), 24.2);
+assert.strictEqual(item.labour_minutes, 60); // waste changes ingredients only
+const kept = JSON.stringify(item);
+for (const [k, v] of [['units', ''], ['units', '0'], ['units', '1.5'], ['units', '10001'], ['units', 'x'], ['waste_pct', ''], ['waste_pct', '-1'], ['waste_pct', '100']])
+  assert.strictEqual(planScale(item, k, v), false, `${k}=${v}`);
+assert.strictEqual(JSON.stringify(item), kept);
+
+const one = planItem('a', 'A', 10, refs, 'item-0002'), two = planItem('a', 'A', 10, refs, 'item-0003');
+two.made = { stock_batch_id: 1 };
+const totals = planTotals([one, two]);
+assert.deepStrictEqual(totals.rows.map(r => [r.name, r.unit, +r.total.toFixed(2), +r.todo.toFixed(2)]), [['Honey', 'g', 1732.5, 866.25], ['Oil', 'g', 577.5, 288.75],
+  ['Jar', 'unit', 20, 10], ['Label', 'unit', 40, 20], ['Lid', 'unit', 20, 10]]);
+assert.deepStrictEqual(totals.labour, { total: 60, todo: 30 });
+console.log('plan sums ok');

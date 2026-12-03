@@ -234,3 +234,27 @@ tr.editcount input { min-width: 90px; }
 .supplierbox { display: flex; flex-wrap: wrap; gap: 8px; }
 .supplierbox select { flex: 1; min-width: 0; }
 .supplierbox input { flex-basis: 100%; }
+
+/* ---------- batch plans ---------- */
+.bar .sp { flex: 1; }
+.bar h3 { margin: 0; }
+.plandialog { width: min(560px, 94vw); max-height: 90vh; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+.labelsdialog { width: min(1200px, 96vw); height: 92vh; }
+.labelframe { height: calc(92vh - 80px); }
+.labelframe iframe { height: 100%; }
+.plandialog::backdrop { background: rgb(0 0 0 / .45); }
+.planrows { max-height: 60vh; overflow-y: auto; }
+.planrow { display: flex; gap: 12px; align-items: center; padding: 8px; border-top: 1px solid var(--line); }
+.planrow:nth-child(even) { background: var(--stripe); }
+.planrow small { display: block; }
+.pick { display: flex; gap: 4px; flex: none; width: 128px; }
+.pick button { flex: none; width: 40px; }
+.pick input { min-width: 0; }
+.plandialog .actions { align-items: center; margin-top: 12px; }
+.card.batch { margin-bottom: 14px; }
+.batchnums { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 10px; }
+input.short { width: 100px; }
+.pre { white-space: pre-wrap; margin: 4px 0; }
+.batch h4 { margin: 14px 0 0; }
+.batch .grid.two, .card > .grid.two { margin-top: 12px; }
+@media (max-width: 700px) { .batch .grid.two, .card > .grid.two { grid-template-columns: 1fr; } }

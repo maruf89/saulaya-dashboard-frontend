@@ -3,10 +3,64 @@
 // lines: the product's recipe [{ amount, drops }] for any reference batch. size: one unit of the SKU, in g or ml.
 function recipeBatch(lines, units, size, waste) {
   const total = lines.reduce((a, l) => a + Number(l.amount), 0), net = units * size, batch = net * (100 + waste) / 100;
-  return { net, batch, lines: lines.map(l => ({ ...l, share: Number(l.amount) / total, need: Number(l.amount) * batch / total,
-    drops: l.drops == null ? null : Math.round(Number(l.drops) * batch / total) })).sort((a, b) => b.share - a.share) };
+  return { net, batch, lines: lines.map(l => {
+    const exactDrops = l.drops == null ? null : Number(l.drops) * batch / total;
+    return { ...l, share: Number(l.amount) / total, need: Number(l.amount) * batch / total, exactDrops, drops: exactDrops == null ? null : Math.round(exactDrops) };
+  }).sort((a, b) => b.share - a.share) };
 }
 const DROPS_PER_ML = 20; // the same rule as the recipe_drops_apply trigger
 // g and ml are never converted into each other; anything else matches neither
 const unitFamily = u => u === 'kg' || u === 'g' ? 'g' : u === 'l' || u === 'ml' ? 'ml' : null;
-if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML };
+// ---------- plans ----------
+// refs: { recipes, products, skus, lines (product_recipe_lines), ingredients, categories }, rows as the API returns them
+function planParts(sku, refs) {
+  const k = refs.skus.find(x => x.sku === sku), prod = refs.products.find(p => p.id === k?.product_id), r = refs.recipes.find(x => x.sku === sku);
+  return { k, prod, r, mine: refs.lines.filter(l => l.product_id === prod?.id), ing: id => refs.ingredients.find(i => i.id === id),
+    label: r?.label_ingredient_id || refs.categories.find(c => c.id === prod?.category_id)?.label_ingredient_id };
+}
+// What is missing before a SKU can be made: the same rule as make_batch(). Empty = nothing.
+function planBlock(sku, refs) {
+  const { k, r, mine, ing, label } = planParts(sku, refs);
+  if (!k || !r) return ['a recipe'];
+  const u = k.size_unit, sized = (u === 'g' || u === 'ml') && Number(k.size_value) > 0;
+  const wrong = sized ? mine.filter(l => unitFamily(ing(l.ingredient_id)?.pack_unit) !== u).map(l => ing(l.ingredient_id)?.name).sort() : [];
+  return [!mine.length && 'a recipe on the product', !sized && 'a size in g or ml on the SKU', !(Number(r.units_per_batch) > 0) && 'units per batch',
+    !r.jar_ingredient_id && 'a container', !label && 'a label', wrong.length && `unit mismatch: ${wrong.join(', ')} not measured in ${u}`].filter(Boolean);
+}
+// One batch of a plan: a copy of today's numbers, unrounded. Only for a SKU with nothing blocked.
+function planItem(sku, name, units, refs, id) {
+  const { k, prod, r, mine, ing, label } = planParts(sku, refs);
+  const waste = Number(prod.waste_pct) || 0, b = recipeBatch(mine, units, Number(k.size_value), waste);
+  const pack = (kind, i, amount) => (i && amount > 0 ? [{ ingredient_id: i, name: ing(i)?.name ?? String(i), unit: 'unit', amount, drops: null, kind }] : []);
+  return { id, sku, name, units, waste_pct: waste, labour_minutes: (Number(r.labour_minutes_per_batch) || 0) * units / Number(r.units_per_batch),
+    recipe_notes: r.notes || '', notes: '', maker_notes: '',
+    lines: [...b.lines.map(l => ({ ingredient_id: l.ingredient_id, name: ing(l.ingredient_id).name, unit: k.size_unit, amount: l.need,
+      drops: l.exactDrops, kind: 'ingredient' })),
+    ...pack('container', r.jar_ingredient_id, units), ...pack('lid', r.lid_ingredient_id, units), ...pack('label', label, units * (Number(r.labels_per_unit) || 0))] };
+}
+// Changes units or waste % and rescales the batch from its current numbers, so hand edits keep their proportion.
+function planScale(item, key, value) {
+  const n = String(value).trim() === '' ? NaN : Number(value), units = key === 'units';
+  if (units ? !(Number.isInteger(n) && n >= 1 && n <= 10000) : !(n >= 0 && n < 100)) return false;
+  const f = units ? n / item.units : (100 + n) / (100 + item.waste_pct);
+  for (const l of item.lines) if (units || l.kind === 'ingredient') { l.amount *= f; if (l.drops != null) l.drops *= f; }
+  if (units) item.labour_minutes *= f;
+  item[key] = n;
+  return true;
+}
+// Materials added up across batches. todo leaves out the batches already made.
+function planTotals(items) {
+  const rows = new Map(), labour = { total: 0, todo: 0 };
+  for (const it of items) {
+    labour.total += it.labour_minutes; if (!it.made) labour.todo += it.labour_minutes;
+    for (const l of it.lines) {
+      const key = l.ingredient_id + l.unit;
+      if (!rows.has(key)) rows.set(key, { ingredient_id: l.ingredient_id, name: l.name, unit: l.unit, kind: l.kind, total: 0, todo: 0 });
+      const row = rows.get(key);
+      row.total += l.amount; if (!it.made) row.todo += l.amount;
+    }
+  }
+  const rank = r => (r.kind === 'ingredient' ? 0 : 1);
+  return { rows: [...rows.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)), labour };
+}
+if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planTotals };

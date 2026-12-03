@@ -5,6 +5,7 @@ const ROLE_INFO = {
   editor: 'Everything except creating or changing admin accounts.',
   analyst: 'Stats only: sales report, stock and the overview. No recipes, costs, ingredients or purchases.',
   clerk: 'Registers sales in the calculator, and can change or delete their own sales for 24 hours.',
+  maker: 'Makes goods: reads saved batch plans, adds notes, marks batches as made, and sees the stock list. No prices or costs.',
 };
 const roleLabel = r => r ? r[0].toUpperCase() + r.slice(1) : '—';
 

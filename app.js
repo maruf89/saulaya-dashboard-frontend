@@ -278,24 +278,24 @@ async function settingsPage() {
   const rebuild = async () => {
     if (!confirm('Recalculate what every batch used from the current recipes? Purchases and stock counts are not changed.')) return;
     try { const r = await api('/saulaya/rebuild-batches', { method: 'POST', body: {} });
-      note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}`); }
+      note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}${r.planned ? `; ${r.planned} made from a plan left as planned` : ''}`); }
     catch (e) { note(e.message, true); }
   };
-  return [await listPage(TABLES.settings, 'settings'),
+  return [await listPage(TABLES.settings, 'settings'), isEditor() ? await labelsSettings() : '',
     h('div', { class: 'card' }, h('h3', {}, 'Recalculate batch materials'),
-      h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Purchases and stock counts are not changed.'),
+      h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Batches marked as made from a plan keep what the plan said. Purchases and stock counts are not changed.'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
 }
 const NAV = [
-  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
+  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
   ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
   ['Catalogue', [['products', 'Products'], ['skus', 'SKUs'], ['categories', 'Categories']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
 // Admin and editor see every page. This only hides things: the API refuses what a role may not do.
-const ACCESS = { analyst: ['overview', 'report', 'stock'], clerk: ['sell'] };
+const ACCESS = { analyst: ['overview', 'report', 'stock'], clerk: ['sell'], maker: ['plans', 'stock'] };
 const canOpen = p => p === 'history' ? me.role === 'admin' : me.role === 'admin' || me.role === 'editor' || (ACCESS[me.role] || []).includes(p);
 const isEditor = () => me.role === 'admin' || me.role === 'editor';
-const landing = () => me.role === 'clerk' ? 'sell' : 'overview';
+const landing = () => ({ clerk: 'sell', maker: 'plans' })[me.role] || 'overview';
 
 // ---------- form fields ----------
 let refCache = {};
@@ -998,7 +998,7 @@ async function batchPage() {
   h('p', { class: 'muted' }, 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).'));
   return [h('h2', {}, 'Make a batch'), form, h('h3', {}, 'Recent batches'),
     h('p', { class: 'muted' }, 'Click a batch to correct or remove it. ', h('a', { href: '#/stock_batches' }, 'All batches')),
-    table(await api('/items/stock_batches?limit=20&sort=-made_at,-id'), r => `#/stock_batches/${r.id}`)];
+    table(await api('/items/stock_batches?limit=20&sort=-made_at,-id'), r => `#/stock_batches/${r.id}`, { hide: ['from_plan'] })];
 }
 
 // Admin only: every change with who made it, and a button to put it back.
@@ -1041,7 +1041,7 @@ async function route() {
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
     const cfg = TABLES[name];
-    const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'batch' ? await batchPage()
+    const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'batch' ? await batchPage() : name === 'plans' ? await plansPage(id)
       : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await recordPage(cfg, name, id) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements

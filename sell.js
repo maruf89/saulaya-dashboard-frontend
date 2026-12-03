@@ -347,11 +347,24 @@ async function stockPage() {
   const canEdit = me.role === 'admin' || me.role === 'editor';
   const reqIds = {};
   const shownRows = rows.filter(s => s.status === 'live' || (s.status === 'discontinued' ? s.on_hand > 0 : s.on_hand !== 0)); // draft, or discontinued with nothing left, stay out of the list
-  const list = h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Stock on hand'), rows.length > shownRows.length
-    ? h('p', { class: 'hint' }, `${rows.length - shownRows.length} draft or discontinued item(s) with no stock are hidden.`) : '', shownRows.map(s => h('div', { class: 'sk' },
+  // grouped by category; the Stock heading sorts within each group: first click low to high, next high to low, and so on
+  let order = 0; // 0 = as listed, 1 = low first, -1 = high first
+  const sortBtn = h('button', { type: 'button', onclick: () => { order = order === 1 ? -1 : 1; draw(); } });
+  const body = h('div');
+  const skuRow = s => h('div', { class: 'sk' },
     h('div', {}, h('div', {}, skuLabel(s), s.status !== 'live' ? h('span', { class: 'tag' }, s.status) : '', s.on_hand <= s.low_stock_at ? (s.status === 'live' ? h('span', { class: 'tag low' }, 'low') : s.status === 'discontinued' ? h('span', { class: 'tag last' }, 'last units') : '') : ''),
       h('small', {}, `in ${s.in} · sold ${s.sold} · adjusted ${s.adjusted}`)),
-    h('div', { class: 'n' }, String(s.on_hand)))));
+    h('div', { class: 'n' }, String(s.on_hand)));
+  function draw() {
+    sortBtn.textContent = 'Stock ' + (order === 1 ? '▲ low first' : order === -1 ? '▼ high first' : '(click to sort)');
+    const groups = new Map();
+    shownRows.forEach(s => { const k = s.category || 'Other'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); });
+    body.replaceChildren(...[...groups].map(([cat, items]) => h('div', {}, h('h4', {}, cat),
+      (order ? [...items].sort((a, b) => order * (Number(a.on_hand) - Number(b.on_hand))) : items).map(skuRow))));
+  }
+  draw();
+  const list = h('div', { class: 'card' }, h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h3', { style: 'margin-top:0' }, 'Stock on hand'), sortBtn),
+    rows.length > shownRows.length ? h('p', { class: 'hint' }, `${rows.length - shownRows.length} draft or discontinued item(s) with no stock are hidden.`) : '', body);
   const skuSelect = () => h('select', {}, rows.map(s => opt(s.sku, skuLabel(s))));
   function stockForm(key, title, hint, path, fields, body, okText) {
     const msg = msgEl(), btn = h('button', { class: 'primary', type: 'submit' }, 'Save');
@@ -366,10 +379,14 @@ async function stockPage() {
     return f;
   }
   if (!canEdit) return [h('h2', {}, 'Stock'), list];
+  const planBtn = h('button', { class: 'primary', type: 'button', onclick: async () => {
+    planBtn.disabled = true;
+    try { await planDialog(rows); } catch (e) { note(e.message, true); } finally { planBtn.disabled = false; }
+  } }, 'Plan batch');
   const today = () => h('input', { type: 'date', required: true, value: parisToday() });
   const [aSku, aQty, aDate, aBatch, aNotes] = [skuSelect(), h('input', { type: 'number', min: 1, step: 1, required: true }), today(), h('input', { type: 'text', maxlength: 50 }), h('input', { type: 'text', maxlength: 300 })];
   const [jSku, jQty, jDate, jReason] = [skuSelect(), h('input', { type: 'number', step: 1, required: true }), today(), h('input', { type: 'text', list: 'reasons', maxlength: 100, required: true, placeholder: 'e.g. Gift' })];
-  return [h('h2', {}, 'Stock'), h('div', { class: 'sellgrid' }, list, h('div', {},
+  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Stock'), h('span', { class: 'sp' }), planBtn), h('div', { class: 'sellgrid' }, list, h('div', {},
     stockForm('add', 'Add stock', 'For stock that was not made through "Make a batch": it does not take ingredients out.', '/saulaya/sell/add-stock',
       [fieldRow({ l: 'Product' }, aSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Quantity' }, aQty), fieldRow({ l: 'Date' }, aDate)),
         fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ l: 'Notes (optional)' }, aNotes)],
