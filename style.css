@@ -21,8 +21,8 @@ h3 { margin: 26px 0 8px; font-size: 16px; }
 .bar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
 .bar input[type=search] { flex: 1; min-width: 160px; }
 .muted, small { color: var(--muted); }
-#msg { position: fixed; right: 16px; bottom: 16px; left: 16px; max-width: 460px; margin-left: auto; z-index: 9; }
-.note { padding: 10px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--ok); margin-top: 8px; }
+#msg, .msg-box { position: fixed; right: 16px; bottom: 16px; left: 16px; max-width: 460px; margin-left: auto; z-index: 9; }
+.note { padding: 10px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--ok); margin-top: 8px; cursor: pointer; }
 .note.err { border-color: var(--danger); color: var(--danger); }
 button, .btn { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line);
                background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; }
@@ -154,7 +154,7 @@ label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px
 nav .who { margin: 16px 8px 0; font-size: 13px; }
 nav .who span { display: block; overflow-wrap: anywhere; }
 nav .who small { text-transform: capitalize; }
-.sellgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.sellgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
 .reportgrid { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; }
 .grid.two { grid-template-columns: 1fr 1fr; }
 .sellgrid .card + .card, .sellgrid > div > .card + .card { margin-top: 16px; }
@@ -258,3 +258,19 @@ input.short { width: 100px; }
 .batch h4 { margin: 14px 0 0; }
 .batch .grid.two, .card > .grid.two { margin-top: 12px; }
 @media (max-width: 700px) { .batch .grid.two, .card > .grid.two { grid-template-columns: 1fr; } }
+
+/* Sell: Add to cart and Quick sale. Quick sale is green and tall: it saves at once, one-handed at a stall. */
+.selladd { display: flex; flex-wrap: wrap; gap: 10px; }
+.selladd button { flex: 1 1 160px; min-height: 48px; }
+button.quick { background: var(--ok); border-color: var(--ok); color: var(--accent-ink); font-weight: 600; }
+button.quick:disabled { opacity: .45; cursor: default; }
+.sellgrid details.card { margin-top: 16px; }
+@media (max-width: 700px) {
+  /* one row pinned to the bottom of the screen while "Add item" is in view: under the thumb however long the pickers are */
+  .selladd { position: sticky; bottom: 0; z-index: 4; flex-wrap: nowrap; padding: 8px 0; background: var(--panel); }
+  .selladd button { flex: 1 1 0; min-height: 60px; }
+  .selladd button.quick { flex: 2 1 0; font-size: 17px; }
+  #msg, .msg-box { top: 8px; bottom: auto; } /* clear of those buttons */
+  .qty button { width: 56px; }
+  .qty input, .qty button { min-height: 48px; }
+}

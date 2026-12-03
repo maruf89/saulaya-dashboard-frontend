@@ -44,7 +44,11 @@ const isNum = v => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.
 
 function note(text, err) {
   const n = h('div', { class: 'note' + (err ? ' err' : ''), title: 'Click to dismiss', onclick: () => n.remove() }, text);
-  $('#msg').replaceChildren(n);
+  // an open modal dialog makes everything outside it unclickable, so the toast goes inside it
+  const modal = document.querySelector('dialog:modal');
+  const box = modal ? modal.querySelector(':scope > .msg-box') || modal.appendChild(h('div', { class: 'msg-box' })) : $('#msg');
+  document.querySelectorAll('#msg, .msg-box').forEach(b => b.replaceChildren());
+  box.replaceChildren(n);
   if (!err) setTimeout(() => n.remove(), 4000);
 }
 
@@ -167,15 +171,9 @@ const withVat = (amount, pct) => Number(amount) * (100 + (Number(pct) || 0)) / 1
 const STATUS = ['live', 'draft', 'discontinued']; // discontinued: no longer made; sold off while stock lasts
 
 const TABLES = {
-  sales: {
-    title: 'Sales', pk: 'sale_id', sort: '-sold_at', totals: true,
+  sales: { // read-only here: sales are made and changed in Sell, so there is one set of rules and one log
+    title: 'Sales', pk: 'sale_id', sort: '-sold_at', totals: true, newHref: '#/sell', page: id => salePage(id),
     list: ['sale_id', 'sold_at', 'channel', 'discount_pct', 'notes'],
-    fields: [f('sale_id'), f('sold_at', 'dt'), f('channel'), f('discount_pct', 'n', { unit: '%' }), f('notes', 'area')],
-    defaults: () => ({ sold_at: new Date().toISOString(), channel: 'Market', discount_pct: 0 }),
-    nextId: async () => { const [r] = await api('/items/sales?limit=1&sort=-sale_id&fields=sale_id'); return 'S-' + String((r ? +r.sale_id.slice(2) : 0) + 1).padStart(4, '0'); },
-    live: saleLive,
-    kids: [{ table: 'sale_lines', fk: 'sale_id', title: 'Lines',
-      calc: true, fields: [skuRef, f('quantity', 'n'), f('unit_price', 'n', { unit: '€', hint: 'catalogue price' })] }],
   },
   purchases: {
     title: 'Purchases', pk: 'id', sort: '-id',
@@ -193,7 +191,7 @@ const TABLES = {
         fields: [f('description', 'text', { l: 'what was bought', hint: 'e.g. website domain, cups' }), f('amount', 'n', { unit: '€' }), vatField] }],
   },
   adjustments: {
-    title: 'Adjustments', pk: 'id', sort: '-adjusted_at',
+    title: 'Adjustments', pk: 'id', sort: '-adjusted_at', newHref: '#/stock?do=adjust',
     list: ['id', 'adjusted_at', 'sku', 'quantity_change', 'reason'],
     fields: [f('adjusted_at', 'dt'), skuRef, f('quantity_change', 'n', { hint: 'negative = out (gift, breakage)' }), f('reason', 'area')],
     defaults: () => ({ adjusted_at: new Date().toISOString() }),
@@ -209,7 +207,7 @@ const TABLES = {
     live: recipeLive, // the ingredients themselves belong to the product
   },
   stock_batches: {
-    title: 'Batches', pk: 'id', sort: '-made_at,-id',
+    title: 'Batches', pk: 'id', sort: '-made_at,-id', newHref: '#/stock?do=make',
     list: ['id', 'sku', 'made_at', 'quantity', 'batch_ref', 'notes'],
     fields: [skuRef, f('made_at', 'dt'), f('quantity', 'n', { hint: 'does not change the ingredients that were taken out' }), f('batch_ref'), f('notes', 'area')],
     defaults: () => ({ made_at: new Date().toISOString() }),
@@ -291,7 +289,7 @@ async function settingsPage() {
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
 }
 const NAV = [
-  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
+  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
   ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
   ['Catalogue', [['products', 'Products'], ['skus', 'SKUs'], ['categories', 'Categories']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
@@ -369,7 +367,7 @@ function fileBox(id) {
   const open = h('button', { type: 'button', onclick: async () => {
     const w = window.open('', '_blank'); // opened first so the browser does not block it
     try {
-      const r = await fetch(`${API}/assets/${el.value}`, { headers: { Authorization: 'Bearer ' + tok } });
+      const r = await authFetch(`${API}/assets/${el.value}`);
       if (!r.ok) throw new Error('Could not open the file');
       w.location = URL.createObjectURL(await r.blob());
     } catch (e) { w.close(); note(e.message, true); }
@@ -378,11 +376,9 @@ function fileBox(id) {
   const sync = () => { info.textContent = el.value ? 'File attached' : 'No file'; open.hidden = clear.hidden = !el.value; };
   pick.addEventListener('change', async () => {
     if (!pick.files[0]) return;
-    const send = () => { const fd = new FormData(); fd.append('file', pick.files[0]);
-      return fetch(API + '/files', { method: 'POST', headers: { Authorization: 'Bearer ' + tok }, body: fd }); };
+    const fd = new FormData(); fd.append('file', pick.files[0]);
     try {
-      let r = await send();
-      if (r.status === 401 && await refresh()) r = await send();
+      const r = await authFetch(API + '/files', { method: 'POST', body: fd });
       if (!r.ok) throw new Error('Upload failed');
       el.value = (await r.json()).data.id; sync(); el.dispatchEvent(new Event('input', { bubbles: true }));
     } catch (e) { note(e.message, true); }
@@ -461,7 +457,7 @@ async function categoryNames(rows) {
 async function listPage(cfg, table_) {
   const coll = cfg.collection || table_; // table_ is the page, coll the API collection
   const where = Object.entries(cfg.where || {}).map(([k, v]) => `&filter[${k}][_eq]=${v}`).join('');
-  const rows = await api(`/items/${coll}?limit=${cfg.period ? -1 : 500}&sort=${cfg.sort}&fields=${cfg.list.join(',')}${where}`); // a total needs every row
+  const rows = await api(`/items/${coll}?limit=-1&sort=${cfg.sort}&fields=${cfg.list.join(',')}${where}`); // every row: the filter and totals must see them all
   if (cfg.enrich) await cfg.enrich(rows);
   if (cfg.totals) {
     const sums = {};
@@ -502,7 +498,7 @@ async function listPage(cfg, table_) {
   }
   if (cfg.period) applyFilter();
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, cfg.title), search,
-    h('button', { class: 'primary', onclick: () => { location.hash = `#/${table_}/new`; } }, '+ New')), cfg.intro ? h('p', { class: 'muted' }, cfg.intro) : '',
+    h('button', { class: 'primary', onclick: () => { location.hash = cfg.newHref || `#/${table_}/new`; } }, '+ New')), cfg.intro ? h('p', { class: 'muted' }, cfg.intro) : '',
     cfg.period ? [h('div', { class: 'card period' }, fieldRow({ l: 'Period' }, preset), fieldRow({ l: 'From' }, from), fieldRow({ l: 'Until' }, to),
       h('a', { href: '#/report' }, 'Compare with sales in the Report ↗')), totals] : '', body];
 }
@@ -771,22 +767,6 @@ async function ingredientStock(id) {
         h('tbody', {}, lines))) : h('p', { class: 'muted' }, 'Nothing recorded yet.')),
     h('h3', {}, 'Details'));
 }
-// Running total for a sale, the same sum as the sale_line_totals view: blank unit price = catalogue price.
-async function saleLive({ val, rows }) {
-  const price = Object.fromEntries((await api('/items/skus?limit=-1&fields=sku,price')).map(s => [s.sku, s.price == null ? null : Number(s.price)]));
-  const el = h('div', { class: 'card live' });
-  function run() {
-    const lines = rows().map(r => {
-      const qty = Number(r._els[1].value) || 0, unit = r._els[2].value === '' ? price[r._els[0].value] : Number(r._els[2].value);
-      r._calc.textContent = r._els[0].value && qty && unit != null ? `${qty} × ${eur.format(unit)} = ${eur.format(qty * unit)}` : '';
-      return { qty, sum: qty * (unit || 0) };
-    });
-    const sub = lines.reduce((a, l) => a + l.sum, 0), disc = sub * (Number(val('discount_pct')) || 0) / 100;
-    el.replaceChildren(h('div', { class: 'stats' }, tile('Items', lines.reduce((a, l) => a + l.qty, 0)), tile('Subtotal', eur.format(sub)),
-      tile('Discount', '−' + eur.format(disc)), tile('Total', eur.format(sub - disc), 'strong')));
-  }
-  return { el, run };
-}
 let curLang = 'en', ingCache = {}, dispCache = {}, ingDef = {};
 async function loadDisplay(needed) {
   if (!needed) return;
@@ -858,7 +838,6 @@ async function recordPage(cfg, table_, id) {
   let rec = {}, existing = kids.map(() => []);
   if (isNew) {
     rec = { ...(cfg.defaults?.() || {}), ...Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')) };
-    if (cfg.nextId) rec[cfg.pk] = await cfg.nextId();
   } else {
     rec = await api(`/items/${coll}/${encodeURIComponent(id)}`);
     // a link to an ingredient that is really a supply (or the reverse) opens on its own page
@@ -988,29 +967,14 @@ async function costsPage() {
       margin_pct: r.margin_pct, ingredients: r.ingredients_per_unit, packaging: r.packaging_per_unit, labour: r.labour_per_unit,
       units_per_batch: r.units_per_batch })), r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`)];
 }
-async function batchPage() {
-  await loadRefs([skuRef]);
-  const sku = fieldInput(skuRef, ''), jars = h('input', { type: 'number', min: 1, step: 1, required: true }), ref = h('input', { type: 'text' });
-  const form = h('form', { class: 'card', onsubmit: async ev => {
-    ev.preventDefault();
-    try {
-      const r = await api('/saulaya/make-batch', { method: 'POST', body: { sku: sku.value, units: Number(jars.value), ref: ref.value || null } });
-      await route(); note(`Batch #${r.id} recorded: stock added, ingredients taken out`);
-    } catch (e) { note(e.message, true); }
-  } },
-  h('div', { class: 'grid' }, fieldRow({ k: 'sku' }, sku), fieldRow({ k: 'units made' }, jars), fieldRow({ k: 'batch ref', hint: 'optional' }, ref)),
-  h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Make batch')),
-  h('p', { class: 'muted' }, 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).'));
-  return [h('h2', {}, 'Make a batch'), form, h('h3', {}, 'Recent batches'),
-    h('p', { class: 'muted' }, 'Click a batch to correct or remove it. ', h('a', { href: '#/stock_batches' }, 'All batches')),
-    table(await api('/items/stock_batches?limit=20&sort=-made_at,-id'), r => `#/stock_batches/${r.id}`, { hide: ['from_plan'] })];
-}
-
 // Admin only: every change with who made it, and a button to put it back.
 async function historyPage() {
   const rows = await api('/saulaya/history?limit=300');
   const show = v => v == null ? '∅' : String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 40);
-  const what = r => r.op === 'c' ? 'created' : r.op === 'd' ? 'deleted · ' + Object.entries(r.old).filter(([, v]) => v != null).slice(0, 5).map(([k, v]) => `${lbl(k)} ${show(v)}`).join(', ')
+  const basket = v => v ? [...v.lines.map(l => `${l.quantity}× ${l.sku}${l.unit_price == null ? '' : ' @ ' + eur.format(l.unit_price)}`),
+    ...v.gifts.map(g => `${g.quantity}× ${g.sku} gift`), v.discount_pct ? `${v.discount_pct}% off` : '', v.channel, v.date].filter(Boolean).join(', ') : '';
+  const what = r => r.calculator ? (r.op === 'c' ? 'sold · ' + basket(r.new) : r.op === 'd' ? 'deleted · ' + basket(r.old) : `${basket(r.old)} → ${basket(r.new)}`)
+    : r.op === 'c' ? 'created' : r.op === 'd' ? 'deleted · ' + Object.entries(r.old).filter(([, v]) => v != null).slice(0, 5).map(([k, v]) => `${lbl(k)} ${show(v)}`).join(', ')
     : Object.keys(r.old).map(k => `${lbl(k)}: ${show(r.old[k])} → ${show(r.new[k])}`).join(' · ');
   async function undo(r) {
     if (!confirm(`Put this back?\n${r.tbl} ${r.pk}: ${what(r)}`)) return;
@@ -1024,12 +988,12 @@ async function historyPage() {
   }
   const tr = r => h('tr', {}, h('td', {}, when(new Date(r.at))), h('td', {}, r.who), h('td', {}, r.tbl.replace(/_/g, ' ')),
     h('td', {}, TABLES[r.tbl] && r.op !== 'd' ? h('a', { href: `#/${r.tbl}/${encodeURIComponent(r.pk)}` }, r.pk) : r.pk),
-    h('td', { class: 'wrap' }, what(r)), h('td', {}, h('button', { onclick: () => undo(r) }, 'Revert')));
+    h('td', { class: 'wrap' }, what(r)), h('td', {}, r.calculator ? '' : h('button', { onclick: () => undo(r) }, 'Revert')));
   const body = h('tbody', {}, rows.map(tr));
   const search = h('input', { type: 'search', placeholder: 'Filter by person, table or value…', oninput: e => {
     const q = e.target.value.toLowerCase(); [...body.children].forEach(t => { t.hidden = !t.textContent.toLowerCase().includes(q); }); } });
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'History'), search),
-    h('p', { class: 'muted' }, 'The latest 300 changes. Revert puts the old values back (and is itself recorded).'),
+    h('p', { class: 'muted' }, 'The latest 300 changes. Revert puts the old values back (and is itself recorded). Sales from Sell have no Revert: open the sale to change it.'),
     rows.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Table', 'Record', 'Change', ''].map(t => h('th', {}, t)))), body)) : h('p', { class: 'muted' }, 'No changes recorded yet.')];
 }
 
@@ -1040,15 +1004,16 @@ async function route() {
   const [page, rawId] = location.hash.slice(2).split('?')[0].split('/');
   const id = rawId && decodeURIComponent(rawId), name = page || landing();
   if (!canOpen(name)) { location.hash = '#/' + landing(); return; }
+  if (id === 'new' && TABLES[name]?.newHref) { location.replace(TABLES[name].newHref); return; }
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (name === 'plugins' ? location.hash.slice(2).split('?')[0] : name)));
   refCache = {};
   const main = $('#main');
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
     const cfg = TABLES[name];
-    const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'batch' ? await batchPage() : name === 'plans' ? await plansPage(id)
+    const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
       : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
-      : cfg ? (id ? await recordPage(cfg, name, id) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
+      : cfg ? (id ? await (cfg.page ? cfg.page(id) : recordPage(cfg, name, id)) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
 }
