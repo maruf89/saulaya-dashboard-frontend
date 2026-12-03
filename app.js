@@ -281,7 +281,7 @@ async function settingsPage() {
       note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}${r.planned ? `; ${r.planned} made from a plan left as planned` : ''}`); }
     catch (e) { note(e.message, true); }
   };
-  return [await listPage(TABLES.settings, 'settings'), isEditor() ? await labelsSettings() : '',
+  return [await listPage(TABLES.settings, 'settings'),
     h('div', { class: 'card' }, h('h3', {}, 'Recalculate batch materials'),
       h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Batches marked as made from a plan keep what the plan said. Purchases and stock counts are not changed.'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
