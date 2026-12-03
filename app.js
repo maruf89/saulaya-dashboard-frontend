@@ -170,17 +170,20 @@ const VAT_DEFAULT = 20;
 const withVat = (amount, pct) => Number(amount) * (100 + (Number(pct) || 0)) / 100;
 const STATUS = ['live', 'draft', 'discontinued']; // discontinued: no longer made; sold off while stock lasts
 
+// a yes/no column of a list, shown as a word only when it needs attention
+const statusColumn = (rows, key, flagged, word) => rows.forEach(r => { const s = r[key] === flagged ? word : ''; delete r[key]; r.status = s; });
 const TABLES = {
   sales: { // read-only here: sales are made and changed in Sell, so there is one set of rules and one log
     title: 'Sales', pk: 'sale_id', sort: '-sold_at', totals: true, newHref: '#/sell', page: id => salePage(id),
-    list: ['sale_id', 'sold_at', 'channel', 'discount_pct', 'notes'],
+    list: ['sale_id', 'sold_at', 'channel', 'discount_pct', 'notes', 'pending'],
+    enrich: rows => statusColumn(rows, 'pending', true, 'pending order'),
   },
   purchases: {
     title: 'Purchases', pk: 'id', sort: '-id',
-    list: ['id', 'purchased_on', 'supplier', 'description', 'total', 'shipping_fee'], hide: ['shipping_fee'],
-    enrich: purchaseTotals, live: purchaseLive, // a blank total shows the sum of its parts, in grey
+    list: ['id', 'purchased_on', 'supplier', 'description', 'total', 'shipping_fee', 'received'], hide: ['shipping_fee'],
+    enrich: async rows => { await purchaseTotals(rows); statusColumn(rows, 'received', false, 'pending'); }, live: purchaseLive, // a blank total shows the sum of its parts, in grey
     period: 'purchased_on', // the list filters by this date and adds up what is shown
-    fields: [f('purchased_on', 'd'), f('supplier', 'supplier'), f('description'), f('total', 'n', { unit: '€', hint: 'leave blank to use the sum of the lines, extras and shipping' }),
+    fields: [f('purchased_on', 'd'), f('supplier', 'supplier'), f('description'), f('received', 'b', { hint: 'tick when it has arrived (at once for instant things): only then is it in stock' }), f('total', 'n', { unit: '€', hint: 'leave blank to use the sum of the lines, extras and shipping' }),
       f('shipping_fee', 'n', { unit: '€', hint: 'optional' }), f('invoice_url', 'text', { l: 'invoice link', openUrl: true, hint: 'optional' }), f('invoice_file', 'file', { l: 'invoice file', hint: 'optional: PDF or photo' })],
     deleteWarn: 'The ingredients it added leave the stock again. Ingredient prices stay as they are.',
     kids: [
@@ -207,7 +210,7 @@ const TABLES = {
     live: recipeLive, // the ingredients themselves belong to the product
   },
   stock_batches: {
-    title: 'Batches', pk: 'id', sort: '-made_at,-id', newHref: '#/stock?do=make',
+    title: 'Batches', pk: 'id', sort: '-made_at,-id', newHref: '#/batch',
     list: ['id', 'sku', 'made_at', 'quantity', 'batch_ref', 'notes'],
     fields: [skuRef, f('made_at', 'dt'), f('quantity', 'n', { hint: 'does not change the ingredients that were taken out' }), f('batch_ref'), f('notes', 'area')],
     defaults: () => ({ made_at: new Date().toISOString() }),
@@ -283,13 +286,21 @@ async function settingsPage() {
       note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}${r.planned ? `; ${r.planned} made from a plan left as planned` : ''}`); }
     catch (e) { note(e.message, true); }
   };
-  return [await listPage(TABLES.settings, 'settings'),
+  const pattern = h('input', { type: 'text', maxlength: 60, value: (await api('/saulaya/batch-ref-pattern')).pattern });
+  const refForm = h('form', { class: 'card', onsubmit: async ev => {
+    ev.preventDefault();
+    try { await api('/saulaya/batch-ref-pattern', { method: 'PUT', body: { pattern: pattern.value } }); note('Batch ref pattern saved'); }
+    catch (e) { note(e.message, true); }
+  } }, h('h3', {}, 'Batch ref pattern'),
+    fieldRow({ l: 'Pattern', hint: '{yyyy} {yy} {mm} {dd} are the date, {n} the batch’s place in the plan. Offered at Mark as made and on labels. Empty offers nothing. Label artwork’s sample text must contain every character.' }, pattern),
+    h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')));
+  return [await listPage(TABLES.settings, 'settings'), refForm,
     h('div', { class: 'card' }, h('h3', {}, 'Recalculate batch materials'),
       h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Batches marked as made from a plan keep what the plan said. Purchases and stock counts are not changed.'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
 }
 const NAV = [
-  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
+  ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
   ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
   ['Catalogue', [['products', 'Products'], ['skus', 'SKUs'], ['categories', 'Categories']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
@@ -403,7 +414,14 @@ function urlButton(el) {
   el.addEventListener('input', set); set();
   return h('div', { class: 'withbtn' }, el, a);
 }
-const fieldRow = (fl, el) => h('label', { class: 'f' + (fl.t === 'area' ? ' wide' : ''), 'data-lang': fl.lang },
+// Every notes field: a title with an arrow, open only when something is already in it. filled: for text that is not an input.
+const noteFold = (fl, el) => {
+  const title = fl.l || lbl(fl.k);
+  el.setAttribute('aria-label', title);
+  return h('details', { class: 'f wide fold', open: !!(fl.filled ?? el.value), 'data-lang': fl.lang },
+    h('summary', {}, title), el, fl.hint ? h('small', {}, fl.hint) : '');
+};
+const fieldRow = (fl, el) => fl.k === 'notes' ? noteFold(fl, el) : h('label', { class: 'f' + (fl.t === 'area' ? ' wide' : ''), 'data-lang': fl.lang },
   h('span', {}, fl.l || lbl(fl.k)), fl.unit ? h('div', { class: 'suffix' }, el, h('i', {}, fl.unit)) : fl.openUrl ? urlButton(el) : el,
   fl.hint ? h('small', {}, fl.hint) : '');
 
@@ -929,7 +947,7 @@ async function overviewPage() {
   const full = isEditor(); // analysts get the sales and stock figures, not recipes or ingredients
   const [stock, lines, gaps, ing, recipes] = await Promise.all([view('sku_stock'), view('sale_line_totals'),
     full ? view('recipe_gaps') : [], full ? view('ingredient_stock') : [], full ? api('/items/recipes?limit=-1&fields=sku') : []]);
-  const since = Date.now() - 30 * 864e5, recent = lines.filter(l => new Date(l.sold_at) >= since);
+  const since = Date.now() - 30 * 864e5, recent = lines.filter(l => !l.pending && new Date(l.sold_at) >= since);
   const unused = r => r.status !== 'live' && (r.status === 'discontinued' ? Number(r.on_hand) <= 0 : Number(r.on_hand) === 0); // draft or sold-out discontinued: not worth showing
   const low = stock.filter(r => r.is_low && r.status === 'live').sort((a, b) => a.on_hand - b.on_hand);
   const have = new Set(recipes.map(r => r.sku)), sum = a => a.reduce((x, y) => x + Number(y || 0), 0);
@@ -1012,7 +1030,7 @@ async function route() {
   try {
     const cfg = TABLES[name];
     const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
-      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
+      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'batch' ? await stockPage(true) : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await (cfg.page ? cfg.page(id) : recordPage(cfg, name, id)) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }

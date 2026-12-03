@@ -7,7 +7,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `index.html` | The page; loads the scripts below |
 | `config.js` | Where the API is (`/api` = same address) |
 | `app.js` | Login, menu by role, the generic list/edit screens for purchases, recipes, products and so on, Overview, Costs, History |
-| `sell.js` | The sales calculator: **Sell** (with Quick sale), a sale's page, **Report**, **Stock** (with Make a batch, Add stock, Adjust stock) |
+| `sell.js` | The sales calculator: **Sell** (with Quick sale), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), **Make a batch** |
 | `users.js` | The **Users** page |
 | `plans.js` | **Plan batch** (button on Stock) and the **Plans** page |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
@@ -44,5 +44,8 @@ Updating later is step 1 again. The files are not fingerprinted; the nginx examp
 ## Notes
 
 - Logins are kept in the browser (local storage), so a refresh or a closed tab does not log you out; they end after the API's refresh-token lifetime (7 days by default) or on Log out. Sales waiting to be sent are kept in the browser (local storage) until the server confirms them, so a dropped connection at the market does not lose a sale.
-- **Plans:** units may have decimals (10.2 = ten jars and some for testers: ingredients for 10.2; jars, lids, labels and stock for 10). Tick **Lock ratios** on a batch and changing one ingredient scales the others, the units (e.g. to 10.2) and labour; jars, lids and labels follow the whole units. **Reset ratios** puts the ingredients back to today's recipe for the batch's units and waste %.
+- **Plans:** units may have decimals (10.2 = ten jars and some for testers: ingredients for 10.2; jars, lids, labels and stock for 10). **Lock ratios** is ticked on every batch: changing one ingredient scales the others, the units (e.g. to 10.2) and labour; jars, lids and labels follow the whole units. **Reset ratios** puts the ingredients back to today's recipe for the batch's units and waste %.
+- **Finishing a plan:** **Mark as made** on each batch (it locks; **Edit batch info** corrects the record), then **Complete plan**. Completed plans are dimmed in the list and locked until **Reopen**. Every batch made is listed under **Make a batch**.
+- **Batch ref:** one pattern under **Settings**, offered at **Mark as made** and used on labels.
+- **Pending:** a purchase is pending until **Received** is ticked (its cost and prices count at once, its stock only then). A sale ticked as an order stays pending until **Mark done** (stock held at once; it counts in sales figures from the day it is marked done).
 - Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell shows your own sales of the last 24 hours. A clerk can change or delete those; editors and admins can change any.

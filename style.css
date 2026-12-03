@@ -278,3 +278,9 @@ button.quick:disabled { opacity: .45; cursor: default; }
 .lockratios input { width: auto; }
 div.lockratios { gap: .5em 1em; }
 div.lockratios label { margin: 0; }
+details.fold > summary { cursor: pointer; padding: 6px 0; }
+details.fold > textarea, details.fold > input { width: 100%; box-sizing: border-box; }
+details.fold > small { display: block; }
+label.chk { white-space: normal; display: flex; gap: 8px; align-items: flex-start; }
+label.chk input { flex: none; width: auto; }
+tr.completed td { opacity: .55; }

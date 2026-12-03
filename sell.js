@@ -56,7 +56,15 @@ async function salePage(id) {
       location.hash = '#/sales'; note('Deleted');
     } catch (e) { note(e.message, true); }
   };
+  const doneId = newId();
+  const done = async () => {
+    try {
+      await api('/saulaya/sell/done-order', { method: 'POST', body: { sale_id: sale.sale_id, request_id: doneId } });
+      await route(); note('Marked done: it counts as a sale of today');
+    } catch (e) { note(e.message, true); }
+  };
   return [h('h2', {}, h('a', { class: 'crumb', href: '#/sales' }, 'Sales'), ' › ', sale.sale_id),
+    d.pending ? h('div', { class: 'banner' }, h('span', {}, 'Pending order: stock held, not in the sales figures yet.'), h('button', { class: 'primary', type: 'button', onclick: done }, 'Mark done')) : '',
     h('div', { class: 'stats' }, tile('Total', eur.format(round2(d.items.reduce((a, l) => a + (total(l) || 0), 0))), 'strong'),
       tile('Date', d.date), tile('Channel', d.channel), d.discount ? tile('Discount', d.discount + '%') : ''),
     h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'))),
@@ -150,7 +158,7 @@ function makeSell() {
   function quickSale() {
     const line = readLine();
     if (!line || line.gift) return;
-    const data = { items: [line], discount: 0, date: parisToday(), channel: editingId ? 'Market' : readChannel(), notes: '' };
+    const data = { items: [line], discount: 0, date: parisToday(), channel: editingId ? 'Market' : readChannel(), notes: '', pending: false };
     // the product is unpicked, so a second tap cannot sell it twice
     picked = ''; pickers.querySelectorAll('select').forEach(o => { o.value = ''; }); clearItem();
     queueNew(data);
@@ -168,6 +176,7 @@ function makeSell() {
   const otherWrap = h('div', { hidden: true }, fieldRow({ l: 'Other channel' }, other));
   const notes = h('textarea', { rows: 2, placeholder: 'optional' });
   const submit = h('button', { class: 'primary', type: 'submit', disabled: true }, 'Save sale');
+  const order = h('input', { type: 'checkbox', onchange: () => renderCart() }); // unticked = an ordinary sale
   const tSub = h('b', {}, '€0.00'), tDisc = h('b', {}, '−€0.00'), tTotal = h('b', {}, '€0.00');
   const unpricedNote = h('p', { class: 'hint', hidden: true }, 'Items without a price are not counted in the total.');
   const bannerText = h('span');
@@ -182,10 +191,10 @@ function makeSell() {
     tSub.textContent = eur.format(c.sub); tDisc.textContent = '−' + eur.format(c.disc); tTotal.textContent = eur.format(c.total);
     unpricedNote.hidden = !c.unpriced;
     submit.disabled = !cart.length;
-    submit.textContent = editingId ? 'Save changes' : 'Save sale';
+    submit.textContent = editingId ? 'Save changes' : order.checked ? 'Save pending order' : 'Save sale';
   }
   const readChannel = () => channel.value === 'Other' ? other.value.trim() || 'Other' : channel.value;
-  const readForm = () => ({ items: clone(cart), discount: Number(discount.value), date: date.value, channel: readChannel(), notes: notes.value });
+  const readForm = () => ({ items: clone(cart), discount: Number(discount.value), date: date.value, channel: readChannel(), notes: notes.value, pending: order.checked });
   function setChannel(ch) {
     if (['Market', 'Organic', 'Online'].includes(ch)) { channel.value = ch; other.value = ''; }
     else { channel.value = 'Other'; other.value = ch === 'Other' ? '' : ch || ''; }
@@ -195,11 +204,11 @@ function makeSell() {
     // an older sale may have a discount the list does not offer: keep it rather than silently dropping it
     if (![...discount.options].some(o => o.value === String(data.discount))) discount.append(h('option', { value: String(data.discount), 'data-extra': '' }, data.discount + '%'));
     cart = clone(data.items); discount.value = String(data.discount); date.value = data.date; setChannel(data.channel);
-    notes.value = data.notes || ''; renderCart();
+    notes.value = data.notes || ''; notes.closest('details').open = !!notes.value; order.checked = !!data.pending; renderCart();
   }
   function resetCart() {
     if (editingId) { date.value = parisToday(); setChannel('Market'); } // the edited sale's date must not carry over to the next one
-    cart = []; editingId = null; discount.value = '0'; notes.value = ''; other.value = ''; banner.hidden = true;
+    cart = []; editingId = null; discount.value = '0'; notes.value = ''; notes.closest('details').open = false; order.checked = false; other.value = ''; banner.hidden = true;
     discount.querySelectorAll('[data-extra]').forEach(o => o.remove()); renderCart();
   }
   const confirmReplace = () => !cart.length || confirm('Replace what is in the cart?');
@@ -222,7 +231,8 @@ function makeSell() {
     h('div', { class: 'stat strong' }, h('span', {}, 'Total'), tTotal)),
   unpricedNote,
   h('div', { class: 'grid two' }, fieldRow({ l: 'Date' }, date), fieldRow({ l: 'Channel' }, channel)),
-  otherWrap, fieldRow({ l: 'Notes' }, notes), h('div', { class: 'actions' }, submit));
+  otherWrap, fieldRow({ k: 'notes', l: 'Notes' }, notes), h('label', { class: 'chk' }, order, ' Order, still pending (holds the stock; counts as a sale once marked done)'),
+  h('div', { class: 'actions' }, submit));
 
   // ----- background queue: a sale is kept in the browser until the server confirms it -----
   function queueNew(data) {
@@ -254,9 +264,10 @@ function makeSell() {
     const body = { request_id: o.reqId,
       items: o.data.items.filter(l => !l.gift).map(l => ({ sku: l.sku, quantity: l.quantity, unit_price: l.price == null ? '' : l.price })),
       gifts: o.data.items.filter(l => l.gift).map(l => ({ sku: l.sku, quantity: l.quantity })),
-      discount_pct: o.data.discount, date: o.data.date, channel: o.data.channel, notes: o.data.notes };
+      discount_pct: o.data.discount, date: o.data.date, channel: o.data.channel, notes: o.data.notes, pending: !!o.data.pending };
     if (o.op === 'create') return ['/saulaya/sell/order', body];
     if (o.op === 'edit') return ['/saulaya/sell/edit-order', { ...body, sale_id: o.saleId }];
+    if (o.op === 'done') return ['/saulaya/sell/done-order', { sale_id: o.saleId, request_id: o.reqId }];
     return ['/saulaya/sell/delete-order', { sale_id: o.saleId, request_id: o.reqId }];
   }
   async function send(o) {
@@ -273,6 +284,7 @@ function makeSell() {
     Object.assign(serverStock, r.on_hand || {});
     Object.assign(o, { state: 'ok', error: null, retry: false, warn: r.warnings?.length ? r.warnings.join(' ') : null });
     if (o.op === 'create') { o.saleId = r.sale_id; orders = orders.filter(x => x === o || x.saleId !== r.sale_id); } // it may have arrived with the recent list too
+    if (o.op === 'done') Object.assign(o, { op: 'create', data: { ...o.data, pending: false, date: parisToday() } });
     if (o.op !== 'delete') o.confirmed = clone(o.data);
   }
   async function pump() {
@@ -301,13 +313,18 @@ function makeSell() {
     editingId = o.id; loadIntoCart(o.data); bannerText.textContent = 'Editing ' + o.saleId; banner.hidden = false;
     setTimeout(() => form.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); // the page may not be drawn yet
   }
+  function markDone(o) {
+    if (editingId === o.id) resetCart();
+    Object.assign(o, { op: 'done', state: 'queued', reqId: newId(), error: null, warn: null });
+    persist(); renderOrders(); pump();
+  }
   function del(o) {
     if (!confirm(`Delete ${o.saleId}? It is removed from the sales and logged.`)) return;
     if (editingId === o.id) resetCart();
     Object.assign(o, { op: 'delete', state: 'queued', reqId: newId(), error: null, warn: null });
     persist(); renderOrders(); refreshProduct(); pump();
   }
-  const statusText = o => o.state === 'queued' ? (o.op === 'create' ? 'Waiting to send' : o.op === 'edit' ? 'Changes waiting to send' : 'Delete waiting to send')
+  const statusText = o => o.state === 'queued' ? (o.op === 'create' ? 'Waiting to send' : o.op === 'edit' ? 'Changes waiting to send' : o.op === 'done' ? 'Done, waiting to send' : 'Delete waiting to send')
     : o.state === 'sending' ? 'Sending…' : o.state === 'ok' ? (o.op === 'delete' ? 'Deleted' : 'Saved') : o.error || 'Failed';
 
   const ordersBox = h('div'), sessionCard = h('div', { class: 'card', hidden: true }, h('h3', { style: 'margin-top:0' }, 'Recent sales'),
@@ -318,13 +335,14 @@ function makeSell() {
       const deleted = o.op === 'delete' && o.state === 'ok';
       const acts = [];
       if (o.state === 'queued') acts.push(o.op === 'create' ? ['Edit', () => recreate(o)] : ['Cancel change', () => revert(o)]);
+      if (o.state === 'ok' && o.op !== 'delete' && o.data.pending) acts.push(['Mark done', () => markDone(o)]);
       if (o.state === 'ok' && o.op !== 'delete') acts.push(['Edit', () => startEdit(o)], ['Delete', () => del(o)]);
       if (o.state === 'error') { if (o.retry) acts.push(['Retry', () => retry(o)]); acts.push(o.op === 'create' ? ['Recreate in cart', () => recreate(o)] : ['Revert change', () => revert(o)]); }
       const paid = o.data.items.some(i => !i.gift);
       return h('div', { class: 'order ' + (o.state === 'error' ? 'failed' : o.state === 'ok' ? 'done' : 'pending') + (deleted ? ' deleted' : '') },
         h('div', { class: 'top' }, h('span', {}, `${o.saleId || 'New sale'} · ${paid ? eur.format(calc(o.data).total) : 'gift only'}`), h('span', { class: 'status' }, statusText(o))),
         h('div', { class: 'lines' }, o.data.items.map(i => `${i.quantity} × ${label(i.sku)}${i.gift ? ' — gift' : i.price == null ? '' : ' @ ' + eur.format(i.price)}`).join('\n')),
-        h('div', { class: 'meta' }, [o.data.date, o.data.channel, o.data.discount ? o.data.discount + '% off' : ''].filter(Boolean).join(' · ')),
+        h('div', { class: 'meta' }, [o.data.date, o.data.channel, o.data.discount ? o.data.discount + '% off' : '', o.data.pending ? 'pending order' : ''].filter(Boolean).join(' · ')),
         o.warn ? h('div', { class: 'meta warnText' }, o.warn) : '',
         acts.length ? h('div', { class: 'acts' }, acts.map(([t, fn]) => h('button', { type: 'button', onclick: fn }, t))) : '');
     }));
@@ -429,10 +447,10 @@ function downloadCsv(r) {
 }
 
 // ---------- Stock ----------
-async function stockPage() {
+async function stockPage(batchOnly) { // true: the Make a batch page (the form and every batch)
   const canEdit = isEditor();
   const [rows, batches] = await Promise.all([api('/saulaya/sell/stock'),
-    canEdit ? api('/items/stock_batches?limit=10&sort=-made_at,-id&fields=id,sku,made_at,quantity,batch_ref') : []]);
+    canEdit && batchOnly ? api('/items/stock_batches?limit=-1&sort=-made_at,-id&fields=id,sku,made_at,quantity,batch_ref,from_plan') : []]);
   const reqIds = {};
   const shownRows = rows.filter(s => s.status === 'live' || (s.status === 'discontinued' ? s.on_hand > 0 : s.on_hand !== 0)); // draft, or discontinued with nothing left, stay out of the list
   // grouped by category; the Stock heading sorts within each group: first click low to high, next high to low, and so on
@@ -482,19 +500,19 @@ async function stockPage() {
       () => ({ sku: mSku.value, units: Number(mQty.value), ref: mRef.value || null }), r => `Batch #${r.id} recorded: stock added, ingredients taken out`),
     add: stockForm('add', 'Add stock', 'For stock that was not made from a recipe: it does not take ingredients out. For a batch you made, use Make a batch.', '/saulaya/sell/add-stock',
       [fieldRow({ l: 'Product' }, aSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Quantity' }, aQty), fieldRow({ l: 'Date' }, aDate)),
-        fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ l: 'Notes (optional)' }, aNotes)],
+        fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ k: 'notes', l: 'Notes (optional)' }, aNotes)],
       () => ({ sku: aSku.value, quantity: Number(aQty.value), date: aDate.value, batch_ref: aBatch.value, notes: aNotes.value }), r => `Added. On hand now: ${r.on_hand}`),
     adjust: stockForm('adj', 'Adjust stock', 'Gifts, samples, breakage, recounts. Use a minus to remove.', '/saulaya/sell/adjust',
       [fieldRow({ l: 'Product' }, jSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Change (+/−)' }, jQty), fieldRow({ l: 'Date' }, jDate)),
         fieldRow({ l: 'Reason' }, jReason), h('datalist', { id: 'reasons' }, ['Gift', 'Sample', 'Breakage', 'Recount'].map(r => h('option', { value: r })))],
       () => ({ sku: jSku.value, quantity_change: Number(jQty.value), date: jDate.value, reason: jReason.value }), r => `Saved. On hand now: ${r.on_hand}`),
   };
-  const recent = h('details', { class: 'card' }, h('summary', {}, `Recent batches (${batches.length})`),
-    h('p', { class: 'hint' }, 'Click a batch to correct or remove it. ', h('a', { href: '#/stock_batches' }, 'All batches')),
-    table(batches, r => `#/stock_batches/${r.id}`, { hide: ['id'] }));
+  if (batchOnly) return [h('h2', {}, 'Make a batch'), cards.make, h('h3', {}, 'Batches made'),
+    h('p', { class: 'hint' }, 'Includes those marked as made on a plan. Click one to correct or remove it.'),
+    table(batches.map(({ from_plan, ...b }) => ({ ...b, source: from_plan ? 'plan' : '' })), r => `#/stock_batches/${r.id}`, { hide: ['id'] })];
   const show = key => cards[key]?.scrollIntoView({ behavior: 'smooth', block: 'start' }); // below the list on a phone
   if (cards[hashParam('do')]) setTimeout(() => show(hashParam('do')), 0);
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Stock'), h('span', { class: 'sp' }),
-    h('button', { type: 'button', onclick: () => { show('make'); mSku.focus({ preventScroll: true }); } }, 'Make a batch'), planBtn),
-    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.make, recent, cards.add, cards.adjust))];
+    h('button', { type: 'button', onclick: () => { location.hash = '#/batch'; } }, 'Make a batch'), planBtn),
+    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.add, cards.adjust))];
 }
