@@ -3,7 +3,7 @@ title: "Lock ratios resizes the whole batch, units included; part jars use ingre
 author: Marius
 date: 2026-12-03
 branch: main
-cost: { minutes: 13, tokens: 212070 }
+cost: { minutes: 14, tokens: 213911 }
 id: l-7a47ca8e
 scope: repo
 status: active
@@ -30,6 +30,7 @@ touches:
 - A plan can be completed only when every batch is made; completed plans are locked until reopened, but made-batch info stays correctable.
 - Make a batch is its own menu page again (the user missed it after it was folded into Stock).
 - The batch-ref pattern belongs to the app (Settings page), not to the label plugin: Mark as made and the labels read the same one.
+Quick sell sells the cart together with the picked item, using the cart's discount, date, channel, notes and pending tick, because the phone mock-up works that way. With an empty cart it sells one item: paid, today, no discount. Editing a saved sale keeps Quick sell as a separate one-item sale. The app keeps its own colours and font.
 
 ## Tried and ruled out
 - Keeping units fixed while ingredients scale under Lock ratios.
@@ -44,6 +45,8 @@ In the code: plans.js (askMade, batchInfo, setCompleted), backend plans.js and d
 - Keeping it in the label plugin's settings.
 - The numbers-only settings table, or a new table (25-collection limit): it is a row under the name app in plugins.settings.
 In the code: backend batch-ref.js, db/migrations/0004_batch_ref_pattern.sql, settingsPage in app.js.
+Preselecting a product as the mock-up does: unpicking after a quick sell is what stops a second tap selling it twice.
+Day totals for the whole shop on the Sell page: clerks cannot read the report, so the totals cover the logged-in user's own sales.
 
 ## Watch out
 - Anything that reads planned units as a whole number must floor, not round (the database function and the label plugin do).
@@ -52,3 +55,5 @@ In the code: recipe.js (planItem, planScale, planRatio), plans.js, backend db/mi
 - Anything new that adds up sales must leave out pending ones; anything that counts stock must not.
 - Purchases now default to not received, so scripts and test data must set it when they expect stock.
 In the code: backend db/migrations/0002_pending_purchases_and_orders.sql, /sell/done-order and the report in the API index.js, app.js (noteFold, overviewPage), sell.js.
+Anything inside the web folder gets published by a plain copy, design mock-ups included.
+In the code: dashboard/sell.js makeSell (withCart, dayTotals); mock-up at dashboard/assets/salesview.dc.html.

@@ -40,7 +40,7 @@ async function sellPage() {
   if (recent) sellState.setRecent(recent);
   if (edit) history.replaceState(null, '', '#/sell'); // a reload must not load it into the cart again
   if (sale) sellState.openSale(sale);
-  return [h('h2', {}, 'Sell'), sellState.el];
+  return [sellState.el];
 }
 
 // A saved sale, read-only: changes go through Sell, so there is one set of rules and one log.
@@ -78,6 +78,7 @@ async function salePage(id) {
 function makeSell() {
   const STORE = 'pendingOrders:' + me.id;
   let skus = [], serverStock = {}, cart = [], editingId = null, orders = [], sending = false;
+  let view = 'sell', draft = null, delId = null, lastSold = null; // which screen, the sale edited in place, the one asked about, the last new one
   try { orders = JSON.parse(lsGet(STORE) || '[]').map(o => o.state === 'sending'
     ? { ...o, state: 'error', retry: true, error: 'The page closed before a reply arrived. Retry is safe.' } : o); } catch { orders = []; }
 
@@ -101,35 +102,66 @@ function makeSell() {
   }
   const persist = () => lsSet(STORE, JSON.stringify(orders.filter(o => o.state !== 'ok')));
 
-  // ----- add item -----
-  const pickers = h('div', { class: 'pickers' }); // one dropdown per category; choosing in one clears the others
-  let picked = '';
-  function drawPickers() {
-    const groups = new Map();
-    for (const s of skus) { const c = s.category || 'Other'; if (!groups.has(c)) groups.set(c, []); groups.get(c).push(s); }
+  const money = n => eur.format(n);
+  const btn = (cls, text, onclick, attrs = {}) => h('button', { type: 'button', class: cls, onclick, ...attrs }, text);
+
+  // ----- product: category chips, product tiles, size switch -----
+  const cats = h('div', { class: 'chipsrow', role: 'group', 'aria-label': 'Product types' });
+  const tiles = h('div', { class: 'opts', role: 'group', 'aria-label': 'Product' });
+  const sizes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Size' });
+  let category = '', picked = ''; // picked is a sku; nothing is picked until tapped, so nothing sells by accident
+  const catOf = s => s.category || 'Other';
+  const productOf = s => s.product_id ?? s.name;
+  function pick(sku) { picked = sku; say(addMsg, ''); refreshProduct(); drawPicker(); }
+  function drawPicker() {
+    const names = [...new Set(skus.map(catOf))];
+    if (!names.includes(category)) category = names[0] || '';
     if (!find(picked)) picked = '';
-    pickers.replaceChildren(...[...groups].map(([category, list]) => {
-      const el = h('select', { onchange: () => { picked = el.value; pickers.querySelectorAll('select').forEach(o => { if (o !== el) o.value = ''; }); say(addMsg, ''); refreshProduct(); } },
-        opt('', 'Choose…'), list.map(s => opt(s.sku, skuLabel(s), s.sku === picked)));
-      return fieldRow({ l: category }, el);
+    cats.replaceChildren(...names.map(c => btn('cc' + (c === category ? ' on' : ''), c, () => { category = c; pick(''); }, { 'aria-pressed': String(c === category) })));
+    const products = new Map();
+    for (const s of skus.filter(s => catOf(s) === category)) { const k = productOf(s); if (!products.has(k)) products.set(k, []); products.get(k).push(s); }
+    const cur = current();
+    tiles.replaceChildren(...[...products].map(([k, list]) => {
+      const on = !!cur && productOf(cur) === k;
+      return btn('opt' + (on ? ' on' : ''), [h('span', {}, list[0].name), h('i', { 'aria-hidden': 'true' }, on ? '●' : '○')],
+        () => { if (!on) pick(list[0].sku); }, { 'aria-pressed': String(on) });
     }));
+    const same = cur ? products.get(productOf(cur)) || [] : [];
+    sizes.parentNode.hidden = same.length < 2;
+    sizes.replaceChildren(...same.map(s => btn(s.sku === picked ? 'on' : '', s.size, () => pick(s.sku), { 'aria-pressed': String(s.sku === picked) })));
   }
+
+  // ----- the picked item: units, price, gift -----
+  const itemName = h('b', { class: 'itemname' });
   const stockHint = h('div', { class: 'hint' });
-  const qty = h('input', { type: 'number', min: 1, step: 1, value: 1, inputmode: 'numeric' });
-  const price = h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', placeholder: 'catalogue price' });
+  const qty = h('input', { type: 'number', min: 1, step: 1, value: 1, inputmode: 'numeric', 'aria-label': 'Units', oninput: () => drawFoot() });
+  const price = h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', placeholder: 'no price', 'aria-label': 'Unit price in euro', oninput: () => drawFoot() });
   const gift = h('input', { type: 'checkbox', onchange: () => { price.disabled = gift.checked; refreshProduct(); } });
+  const stepQty = d => { qty.value = Math.max(1, (Number(qty.value) || 0) + d); drawFoot(); };
+  const stepPrice = d => { if (gift.checked) return; price.value = Math.max(0, round2((Number(price.value) || 0) + d)); drawFoot(); };
   const addMsg = msgEl();
   const current = () => find(picked);
+  const itemCard = h('div', { class: 'itemcard', hidden: true }, itemName, stockHint,
+    h('div', { class: 'row' }, h('b', {}, 'Units'), h('div', { class: 'stepper' },
+      btn('round', '−', () => stepQty(-1), { 'aria-label': 'Fewer units' }), qty, btn('round', '+', () => stepQty(1), { 'aria-label': 'More units' }))),
+    h('div', { class: 'row line' }, h('b', {}, 'Price €'), h('div', { class: 'stepper' },
+      btn('pill', '−€1', () => stepPrice(-1), { 'aria-label': 'Lower price by 1 euro' }), price, btn('pill', '+€1', () => stepPrice(1), { 'aria-label': 'Raise price by 1 euro' }))),
+    h('label', { class: 'chk' }, gift, ' Gift'));
+  const pickHint = h('p', { class: 'muted' }, 'Tap a product to sell it.');
   function refreshProduct() {
     const s = current();
-    if (!s) { price.value = ''; stockHint.textContent = ''; return drawQuick(); }
-    price.value = gift.checked || s.price == null ? '' : s.price;
+    itemCard.hidden = !s; pickHint.hidden = !!s;
+    if (!s) { price.value = ''; return drawFoot(); }
+    const key = s.sku + (gift.checked ? ' gift' : ''); // a redraw (stock changed) must not undo a typed price
+    if (itemCard.dataset.key !== key) price.value = gift.checked || s.price == null ? '' : s.price;
+    itemCard.dataset.key = key;
+    itemName.textContent = skuLabel(s);
     const n = shown(s.sku), low = n <= s.low_stock_at;
     stockHint.textContent = `In stock: ${n}${low ? ' (low)' : ''}`;
     stockHint.className = 'hint' + (low ? ' warnText' : '');
-    drawQuick();
+    drawFoot();
   }
-  // what the "Add item" fields say, or null with the reason shown
+  // what the item fields say, or null with the reason shown
   function readLine() {
     const s = current(), bad = text => { say(addMsg, text, 'err'); return null; };
     say(addMsg, '');
@@ -140,34 +172,56 @@ function makeSell() {
     if (p !== null && (isNaN(p) || p < 0)) return bad('Invalid price.');
     return { sku: s.sku, quantity: q, price: p, gift: isGift };
   }
-  const clearItem = () => { qty.value = 1; gift.checked = false; price.disabled = false; }; // gifting never carries over by accident
+  const clearItem = () => { qty.value = 1; gift.checked = false; price.disabled = false; delete itemCard.dataset.key; }; // gifting never carries over by accident
+  const merged = (list, line) => {
+    const out = clone(list), same = out.find(l => l.sku === line.sku && !!l.gift === line.gift && l.price === line.price);
+    if (same) same.quantity += line.quantity; else out.push(line);
+    return out;
+  };
   function addToCart() {
     const line = readLine();
     if (!line) return;
-    const same = cart.find(l => l.sku === line.sku && !!l.gift === line.gift && l.price === line.price);
-    if (same) same.quantity += line.quantity; else cart.push(line);
-    clearItem(); refreshProduct(); renderCart();
+    cart = merged(cart, line); lastSold = null;
+    picked = ''; clearItem(); drawPicker(); refreshProduct(); renderCart();
   }
-  // one tap: the item above, saved at once as a paid sale of today, with no discount; the cart is left alone
-  const quick = h('button', { type: 'button', class: 'quick', onclick: quickSale });
-  function drawQuick() {
-    const q = Number(qty.value), p = price.value === '' ? null : Number(price.value);
-    quick.disabled = !current() || gift.checked;
-    quick.textContent = quick.disabled ? 'Quick sale' : p == null ? 'Quick sale · no price' : `Quick sale · ${eur.format(round2(q * p))}`;
+
+  // ----- the two buttons pinned under the thumb -----
+  const addSum = h('small'), quickSum = h('small'), quickLabel = h('span', {}, 'Quick sell');
+  const add = btn('addbtn', [h('span', {}, 'Add to cart'), addSum], addToCart);
+  const quick = btn('quick', [quickLabel, quickSum], quickSale);
+  // after adding, with nothing picked, the two buttons make way for the cart's own Sell
+  const footSell = btn('footsell', '', () => form.requestSubmit(), { hidden: true });
+  // Quick sell takes the cart along, except while a saved sale is being changed
+  const withCart = () => cart.length > 0 && !editingId;
+  function drawFoot() {
+    const s = current(), q = Number(qty.value), p = price.value === '' ? null : Number(price.value);
+    footSell.hidden = !!s || !cart.length; add.hidden = quick.hidden = !footSell.hidden;
+    footSell.textContent = submit.textContent;
+    add.disabled = !s; quick.disabled = !s || gift.checked;
+    addSum.textContent = !s ? '' : gift.checked ? 'gift' : p == null ? 'no price' : money(round2(q * p));
+    quickLabel.textContent = withCart() ? 'Quick sell all' : 'Quick sell';
+    const items = [...(withCart() ? cart : []), { sku: picked, quantity: q, price: p, gift: false }];
+    quickSum.textContent = quick.disabled ? '' : !withCart() && p == null ? 'no price' : money(calc({ items, discount: withCart() ? Number(discount.value) : 0 }).total);
   }
+  // one tap. Alone: this item, paid, today, no discount. With a cart: the cart plus this item, with the cart's settings.
   function quickSale() {
     const line = readLine();
     if (!line || line.gift) return;
-    const data = { items: [line], discount: 0, date: parisToday(), channel: editingId ? 'Market' : readChannel(), notes: '', pending: false };
+    const all = withCart();
+    if (all && !date.value) return note('The cart has no date.', true);
+    const data = all ? { ...readForm(), items: merged(cart, line) }
+      : { items: [line], discount: 0, date: parisToday(), channel: editingId ? 'Market' : readChannel(), notes: '', pending: false };
     // the product is unpicked, so a second tap cannot sell it twice
-    picked = ''; pickers.querySelectorAll('select').forEach(o => { o.value = ''; }); clearItem();
-    queueNew(data);
-    note(`Quick sale: ${line.quantity} × ${label(line.sku)}${line.price == null ? '' : ', ' + eur.format(round2(line.quantity * line.price))}`);
+    picked = ''; clearItem();
+    if (all) resetCart();
+    queueNew(data); drawPicker();
+    note(`Quick sell: ${data.items.map(i => `${i.quantity} × ${label(i.sku)}`).join(', ')}${data.items.some(i => !i.gift && i.price != null) ? ', ' + money(calc(data).total) : ''}`);
   }
 
   // ----- cart -----
-  const cartList = h('ul', { class: 'cart' });
-  const emptyNote = h('p', { class: 'muted' }, 'Nothing added yet.');
+  const cartList = h('ul', { class: 'cartlines' });
+  const emptyNote = h('p', { class: 'empty' }, 'Nothing added yet. Pick a product and press Add to cart.');
+  const cartCount = h('span', { class: 'muted' });
   const discount = h('select', { onchange: () => renderCart() }, opt('0', 'No discount'), opt('10', '10%'), opt('15', '15%'), opt('20', '20%'));
   const date = h('input', { type: 'date', required: true, value: parisToday() });
   const channel = h('select', { onchange: () => { otherWrap.hidden = channel.value !== 'Other'; } },
@@ -175,23 +229,29 @@ function makeSell() {
   const other = h('input', { type: 'text', maxlength: 50, placeholder: 'e.g. friends, gift shop' });
   const otherWrap = h('div', { hidden: true }, fieldRow({ l: 'Other channel' }, other));
   const notes = h('textarea', { rows: 2, placeholder: 'optional' });
-  const submit = h('button', { class: 'primary', type: 'submit', disabled: true }, 'Save sale');
+  const submit = h('button', { class: 'sellbtn', type: 'submit' }, 'Sell');
   const order = h('input', { type: 'checkbox', onchange: () => renderCart() }); // unticked = an ordinary sale
-  const tSub = h('b', {}, '€0.00'), tDisc = h('b', {}, '−€0.00'), tTotal = h('b', {}, '€0.00');
+  const tSub = h('b'), tDisc = h('b'), tTotal = h('b', { class: 'big' });
   const unpricedNote = h('p', { class: 'hint', hidden: true }, 'Items without a price are not counted in the total.');
   const bannerText = h('span');
-  const banner = h('div', { class: 'banner', hidden: true }, bannerText, h('button', { type: 'button', onclick: () => resetCart() }, 'Cancel'));
-  const lineText = l => `${l.quantity} × ${label(l.sku)}${l.gift ? ' — gift' : l.price == null ? ' — no price' : ' @ ' + eur.format(l.price)}`;
+  const banner = h('div', { class: 'banner', hidden: true }, bannerText, btn('', 'Cancel', () => resetCart()));
+  const soldText = h('span');
+  const soldBox = h('div', { class: 'sold', role: 'status', hidden: true }, soldText, btn('pill', 'OK', () => { lastSold = null; drawSold(); }));
 
   function renderCart() {
-    cartList.replaceChildren(...cart.map((l, i) => h('li', {}, h('span', {}, lineText(l)),
-      h('button', { type: 'button', title: 'Remove', onclick: () => { cart.splice(i, 1); renderCart(); } }, '✕'))));
+    cartList.replaceChildren(...cart.map((l, i) => h('li', {},
+      h('div', {}, h('b', {}, label(l.sku)), h('small', {}, `${l.quantity} × ${l.gift ? 'gift' : l.price == null ? 'no price' : money(l.price)}`)),
+      h('b', {}, l.gift ? 'gift' : l.price == null ? '' : money(round2(l.quantity * l.price))),
+      btn('rm', '×', () => { cart.splice(i, 1); renderCart(); }, { 'aria-label': `Remove ${label(l.sku)} from cart` }))));
     emptyNote.hidden = cart.length > 0;
+    cartCount.textContent = cart.length === 1 ? '1 line' : `${cart.length} lines`;
+    inSale.textContent = `${cart.length} in sale`;
     const c = calc({ items: cart, discount: Number(discount.value) });
-    tSub.textContent = eur.format(c.sub); tDisc.textContent = '−' + eur.format(c.disc); tTotal.textContent = eur.format(c.total);
+    tSub.textContent = money(c.sub); tDisc.textContent = '−' + money(c.disc); tTotal.textContent = money(c.total);
     unpricedNote.hidden = !c.unpriced;
-    submit.disabled = !cart.length;
-    submit.textContent = editingId ? 'Save changes' : order.checked ? 'Save pending order' : 'Save sale';
+    checkout.hidden = !cart.length;
+    submit.textContent = `${editingId ? 'Save changes' : order.checked ? 'Save pending order' : 'Sell'} · ${money(c.total)}`;
+    drawFoot();
   }
   const readChannel = () => channel.value === 'Other' ? other.value.trim() || 'Other' : channel.value;
   const readForm = () => ({ items: clone(cart), discount: Number(discount.value), date: date.value, channel: readChannel(), notes: notes.value, pending: order.checked });
@@ -213,34 +273,37 @@ function makeSell() {
   }
   const confirmReplace = () => !cart.length || confirm('Replace what is in the cart?');
 
-  const form = h('form', { class: 'card', onsubmit: ev => {
+  const checkout = h('div', { class: 'checkout', hidden: true },
+    fieldRow({ l: 'Discount' }, discount),
+    h('div', { class: 'grid two' }, fieldRow({ l: 'Date' }, date), fieldRow({ l: 'Channel' }, channel)),
+    otherWrap, fieldRow({ k: 'notes', l: 'Notes' }, notes), h('label', { class: 'chk' }, order, ' Order, still pending (holds the stock; counts as a sale once marked done)'),
+    h('div', { class: 'row' }, h('span', {}, 'Subtotal'), tSub), h('div', { class: 'row' }, h('span', {}, 'Discount'), tDisc),
+    h('div', { class: 'row' }, h('b', {}, 'Total'), tTotal), unpricedNote, submit);
+
+  const form = h('form', { class: 'cartbox', onsubmit: ev => {
     ev.preventDefault();
     if (!cart.length) return;
     const data = readForm();
     if (editingId) {
       const o = orders.find(x => x.id === editingId);
       if (!o || o.state !== 'ok') return resetCart();
-      Object.assign(o, { data, op: 'edit', state: 'queued', reqId: newId(), error: null, warn: null });
-      resetCart(); persist(); renderOrders(); refreshProduct(); pump();
+      resetCart(); change(o, data);
     } else { resetCart(); queueNew(data); }
   } },
-  banner, h('h3', { style: 'margin-top:0' }, 'Cart'), emptyNote, cartList,
-  fieldRow({ l: 'Discount' }, discount),
-  h('div', { class: 'stats tight' },
-    h('div', { class: 'stat' }, h('span', {}, 'Subtotal'), tSub), h('div', { class: 'stat' }, h('span', {}, 'Discount'), tDisc),
-    h('div', { class: 'stat strong' }, h('span', {}, 'Total'), tTotal)),
-  unpricedNote,
-  h('div', { class: 'grid two' }, fieldRow({ l: 'Date' }, date), fieldRow({ l: 'Channel' }, channel)),
-  otherWrap, fieldRow({ k: 'notes', l: 'Notes' }, notes), h('label', { class: 'chk' }, order, ' Order, still pending (holds the stock; counts as a sale once marked done)'),
-  h('div', { class: 'actions' }, submit));
+  banner, h('div', { class: 'row' }, h('h3', {}, 'Cart'), cartCount), soldBox, emptyNote, cartList, checkout);
 
   // ----- background queue: a sale is kept in the browser until the server confirms it -----
   function queueNew(data) {
-    orders.unshift({ id: newId(), op: 'create', state: 'queued', reqId: newId(), data, confirmed: null, saleId: null, error: null, retry: false, warn: null });
+    lastSold = { id: newId(), op: 'create', state: 'queued', reqId: newId(), data, confirmed: null, saleId: null, error: null, retry: false, warn: null, at: new Date().toISOString() };
+    orders.unshift(lastSold);
+    persist(); renderOrders(); refreshProduct(); pump();
+  }
+  function change(o, data) {
+    Object.assign(o, { data, op: 'edit', state: 'queued', reqId: newId(), error: null, warn: null });
     persist(); renderOrders(); refreshProduct(); pump();
   }
   // a sale the server already has
-  const saved = ({ sale_id, data }) => ({ id: sale_id, op: 'create', state: 'ok', reqId: null, data, confirmed: clone(data), saleId: sale_id, error: null, retry: false, warn: null });
+  const saved = ({ sale_id, data, at }) => ({ id: sale_id, op: 'create', state: 'ok', reqId: null, data, confirmed: clone(data), saleId: sale_id, error: null, retry: false, warn: null, at });
   function setRecent(list) {
     const here = new Map(orders.filter(o => o.saleId).map(o => [o.saleId, o]));
     // saved ones the server no longer lists were deleted elsewhere or are more than a day old
@@ -248,7 +311,7 @@ function makeSell() {
     for (const s of list) {
       const o = here.get(s.sale_id);
       if (!o) orders.push(saved(s));
-      else if (o.state === 'ok' && o.op !== 'delete') Object.assign(o, { data: s.data, confirmed: clone(s.data) });
+      else if (o.state === 'ok' && o.op !== 'delete') Object.assign(o, { data: s.data, confirmed: clone(s.data), at: s.at });
     }
     const no = o => o.saleId ? Number(o.saleId.slice(2)) : Number.MAX_SAFE_INTEGER; // unsent first, then newest
     orders.sort((a, b) => no(b) - no(a));
@@ -256,7 +319,7 @@ function makeSell() {
   }
   function openSale(sale) {
     let o = orders.find(x => x.saleId === sale.sale_id);
-    if (o && o.state !== 'ok') return note(`${sale.sale_id} still has a change waiting: see Recent sales.`, true);
+    if (o && o.state !== 'ok') return note(`${sale.sale_id} still has a change waiting: see Today.`, true);
     if (!o) orders.push(o = saved(sale)); else Object.assign(o, { data: sale.data, confirmed: clone(sale.data), op: 'create' });
     renderOrders(); startEdit(o);
   }
@@ -306,12 +369,14 @@ function makeSell() {
   function recreate(o) {
     if (o.state === 'error' && o.retry && !confirm('This sale may already be saved. Check the sales list first. Continue?')) return;
     if (!confirmReplace()) return;
-    orders = orders.filter(x => x !== o); resetCart(); loadIntoCart(o.data); persist(); renderOrders(); refreshProduct();
+    orders = orders.filter(x => x !== o); resetCart(); loadIntoCart(o.data); persist(); renderOrders(); refreshProduct(); show('sell', form);
   }
+  // the whole sale in the cart: add products, change the discount, date, channel or notes
   function startEdit(o) {
-    if (!confirmReplace()) return;
-    editingId = o.id; loadIntoCart(o.data); bannerText.textContent = 'Editing ' + o.saleId; banner.hidden = false;
-    setTimeout(() => form.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); // the page may not be drawn yet
+    if (!confirmReplace()) return false;
+    draft = null; editingId = o.id; loadIntoCart(o.data); bannerText.textContent = 'Editing ' + o.saleId; banner.hidden = false;
+    show('sell', form);
+    return true;
   }
   function markDone(o) {
     if (editingId === o.id) resetCart();
@@ -319,54 +384,126 @@ function makeSell() {
     persist(); renderOrders(); pump();
   }
   function del(o) {
-    if (!confirm(`Delete ${o.saleId}? It is removed from the sales and logged.`)) return;
     if (editingId === o.id) resetCart();
+    delId = null;
     Object.assign(o, { op: 'delete', state: 'queued', reqId: newId(), error: null, warn: null });
     persist(); renderOrders(); refreshProduct(); pump();
   }
+  // quick edit in place: units, price and lines of a saved sale
+  function quickEdit(o) {
+    if (editingId === o.id) resetCart();
+    delId = null; draft = { id: o.id, data: clone(o.data) }; renderOrders();
+    setTimeout(() => ordersBox.querySelector('.editing')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0);
+  }
+  function finishEdit(o) {
+    const data = draft.data; draft = null;
+    if (JSON.stringify(data) === JSON.stringify(o.data)) return renderOrders();
+    change(o, data);
+  }
+  function editor(o) {
+    const set = fn => { fn(draft.data); renderOrders(); };
+    return h('div', { class: 'sale editing' },
+      h('div', { class: 'row' }, h('b', {}, `Edit ${o.saleId}`), h('b', {}, money(calc(draft.data).total))),
+      draft.data.items.map((l, i) => h('div', { class: 'editline' },
+        h('div', { class: 'row' }, h('span', {}, label(l.sku)),
+          btn('rm', '×', () => set(d => d.items.splice(i, 1)), { 'aria-label': `Remove ${label(l.sku)} from this sale`, disabled: draft.data.items.length < 2 })),
+        h('div', { class: 'row' },
+          h('div', { class: 'stepper' }, btn('pill', '−', () => set(d => { d.items[i].quantity = Math.max(1, l.quantity - 1); }), { 'aria-label': `Fewer ${label(l.sku)}` }),
+            h('b', {}, l.quantity), btn('pill', '+', () => set(d => { d.items[i].quantity = l.quantity + 1; }), { 'aria-label': `More ${label(l.sku)}` })),
+          l.gift ? h('span', { class: 'muted' }, 'gift') : h('div', { class: 'stepper' },
+            btn('pill', '−€1', () => set(d => { d.items[i].price = Math.max(0, round2((l.price || 0) - 1)); }), { 'aria-label': `Lower price of ${label(l.sku)} by 1 euro` }),
+            h('b', {}, l.price == null ? '—' : money(l.price)),
+            btn('pill', '+€1', () => set(d => { d.items[i].price = round2((l.price || 0) + 1); }), { 'aria-label': `Raise price of ${label(l.sku)} by 1 euro` }))))),
+      h('div', { class: 'acts' }, btn('primary', 'Done', () => finishEdit(o)), btn('', 'Discard changes', () => { draft = null; renderOrders(); }),
+        btn('', 'More (add items, date…)', () => { const { data } = draft; if (startEdit(o)) loadIntoCart(data); })));
+  }
   const statusText = o => o.state === 'queued' ? (o.op === 'create' ? 'Waiting to send' : o.op === 'edit' ? 'Changes waiting to send' : o.op === 'done' ? 'Done, waiting to send' : 'Delete waiting to send')
     : o.state === 'sending' ? 'Sending…' : o.state === 'ok' ? (o.op === 'delete' ? 'Deleted' : 'Saved') : o.error || 'Failed';
+  const timeOf = o => {
+    if (o.data.date !== parisToday()) return o.data.date;
+    return o.at ? new Intl.DateTimeFormat('en-GB', { timeZone: PARIS, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(new Date(o.at)) : 'Today';
+  };
 
-  const ordersBox = h('div'), sessionCard = h('div', { class: 'card', hidden: true }, h('h3', { style: 'margin-top:0' }, 'Recent sales'),
-    h('p', { class: 'hint' }, 'Yours from the last 24 hours, and anything still waiting to be sent.'), ordersBox);
+  function saleCard(o) {
+    if (draft?.id === o.id && o.state === 'ok') return editor(o);
+    const deleted = o.op === 'delete' && o.state === 'ok';
+    const acts = [];
+    if (o.state === 'queued') acts.push(o.op === 'create' ? btn('', 'Edit', () => recreate(o)) : btn('', 'Cancel change', () => revert(o)));
+    if (o.state === 'ok' && !deleted && o.data.pending) acts.push(btn('primary', 'Mark done', () => markDone(o)));
+    if (o.state === 'ok' && !deleted) acts.push(btn('', 'Edit', () => quickEdit(o), { 'aria-label': `Edit sale ${o.saleId}` }),
+      btn('danger', 'Delete', () => { delId = o.id; draft = null; renderOrders(); }, { 'aria-label': `Delete sale ${o.saleId}` }));
+    if (o.state === 'error') { if (o.retry) acts.push(btn('primary', 'Retry', () => retry(o))); acts.push(o.op === 'create' ? btn('', 'Recreate in cart', () => recreate(o)) : btn('', 'Revert change', () => revert(o))); }
+    const asking = delId === o.id && o.state === 'ok' && !deleted;
+    const paid = o.data.items.some(i => !i.gift);
+    return h('div', { class: 'sale ' + (o.state === 'error' ? 'failed' : o.state === 'ok' ? 'done' : 'pending') + (deleted ? ' deleted' : '') },
+      h('div', { class: 'row' }, h('span', {}, h('b', {}, timeOf(o)), h('small', {}, ' ' + (o.saleId || 'New sale'))), h('b', { class: 'tot' }, paid ? money(calc(o.data).total) : 'gift only')),
+      h('div', { class: 'lines' }, o.data.items.map(i => `${i.quantity} × ${label(i.sku)}${i.gift ? ' — gift' : i.price == null ? '' : ' @ ' + money(i.price)}`).join('\n')),
+      h('div', { class: 'meta' }, [o.data.channel, o.data.discount ? o.data.discount + '% off' : '', o.data.pending ? 'pending order' : '', statusText(o)].filter(Boolean).join(' · ')),
+      o.data.notes ? h('div', { class: 'meta' }, o.data.notes) : '',
+      o.warn ? h('div', { class: 'meta warnText' }, o.warn) : '',
+      asking ? [h('b', {}, `Delete ${o.saleId}? It is removed from the sales and logged.`),
+        h('div', { class: 'acts' }, btn('confirm', 'Delete', () => del(o)), btn('', 'Keep', () => { delId = null; renderOrders(); }))]
+        : acts.length ? h('div', { class: 'acts' }, acts) : '');
+  }
+
+  // today's figures: what the server has, plus what is still on its way; pending orders do not count yet
+  function dayTotals() {
+    let total = 0, sales = 0, items = 0;
+    for (const o of orders) {
+      const d = o.state === 'error' ? o.confirmed : o.op === 'delete' ? null : o.data;
+      if (!d || d.pending || d.date !== parisToday()) continue;
+      const paid = d.items.filter(i => !i.gift);
+      if (!paid.length) continue;
+      total += calc(d).total; sales++; items += paid.reduce((t, i) => t + i.quantity, 0);
+    }
+    return { total: round2(total), sales, items };
+  }
+  function drawSold() {
+    const o = lastSold;
+    soldBox.hidden = !o || !orders.includes(o);
+    if (soldBox.hidden) return;
+    const n = o.data.items.reduce((t, i) => t + i.quantity, 0), what = `${n} item${n === 1 ? '' : 's'} for ${money(calc(o.data).total)}`;
+    soldBox.classList.toggle('bad', o.state === 'error');
+    soldText.textContent = o.state === 'error' ? `Not saved yet: ${what}. See Today.` : o.state !== 'ok' ? `Sending ${what}…`
+      : o.data.pending ? `Pending order saved: ${what}. See Today.` : `Sold ${what}. Saved under Today.`;
+  }
+
+  const hero = h('div', { class: 'hero' });
+  const ordersBox = h('div', { class: 'salelist' });
   function renderOrders() {
-    sessionCard.hidden = !orders.length;
-    ordersBox.replaceChildren(...orders.map(o => {
-      const deleted = o.op === 'delete' && o.state === 'ok';
-      const acts = [];
-      if (o.state === 'queued') acts.push(o.op === 'create' ? ['Edit', () => recreate(o)] : ['Cancel change', () => revert(o)]);
-      if (o.state === 'ok' && o.op !== 'delete' && o.data.pending) acts.push(['Mark done', () => markDone(o)]);
-      if (o.state === 'ok' && o.op !== 'delete') acts.push(['Edit', () => startEdit(o)], ['Delete', () => del(o)]);
-      if (o.state === 'error') { if (o.retry) acts.push(['Retry', () => retry(o)]); acts.push(o.op === 'create' ? ['Recreate in cart', () => recreate(o)] : ['Revert change', () => revert(o)]); }
-      const paid = o.data.items.some(i => !i.gift);
-      return h('div', { class: 'order ' + (o.state === 'error' ? 'failed' : o.state === 'ok' ? 'done' : 'pending') + (deleted ? ' deleted' : '') },
-        h('div', { class: 'top' }, h('span', {}, `${o.saleId || 'New sale'} · ${paid ? eur.format(calc(o.data).total) : 'gift only'}`), h('span', { class: 'status' }, statusText(o))),
-        h('div', { class: 'lines' }, o.data.items.map(i => `${i.quantity} × ${label(i.sku)}${i.gift ? ' — gift' : i.price == null ? '' : ' @ ' + eur.format(i.price)}`).join('\n')),
-        h('div', { class: 'meta' }, [o.data.date, o.data.channel, o.data.discount ? o.data.discount + '% off' : '', o.data.pending ? 'pending order' : ''].filter(Boolean).join(' · ')),
-        o.warn ? h('div', { class: 'meta warnText' }, o.warn) : '',
-        acts.length ? h('div', { class: 'acts' }, acts.map(([t, fn]) => h('button', { type: 'button', onclick: fn }, t))) : '');
-    }));
+    const t = dayTotals(), failed = orders.filter(o => o.state === 'error').length;
+    hero.replaceChildren(h('div', {}, h('span', {}, 'Your sales today'), h('b', {}, money(t.total))),
+      h('div', {}, h('span', {}, `${t.sales} sale${t.sales === 1 ? '' : 's'}`), h('span', {}, `${t.items} item${t.items === 1 ? '' : 's'}`)));
+    ordersBox.replaceChildren(...(orders.length ? orders.map(saleCard) : [h('p', { class: 'empty' }, 'No sales yet today.')]));
+    todayBtn.textContent = view === 'today' ? 'Back to sale' : failed ? `Today · ${failed} failed` : 'Today';
+    todayBtn.classList.toggle('bad', view !== 'today' && failed > 0);
+    drawSold();
   }
 
   addEventListener('beforeunload', ev => { if (sellState && orders.some(o => o.state !== 'ok')) { ev.preventDefault(); ev.returnValue = ''; } });
 
-  const el = h('div', { class: 'sellgrid' },
-    h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Add item'),
-      pickers, stockHint,
-      h('div', { class: 'grid two' },
-        fieldRow({ l: 'Quantity' }, h('div', { class: 'qty' },
-          h('button', { type: 'button', 'aria-label': 'Less', onclick: () => { qty.value = Math.max(1, (Number(qty.value) || 1) - 1); drawQuick(); } }, '−'), qty,
-          h('button', { type: 'button', 'aria-label': 'More', onclick: () => { qty.value = (Number(qty.value) || 0) + 1; drawQuick(); } }, '+'))),
-        fieldRow({ l: 'Unit price' }, h('div', { class: 'suffix' }, price, h('i', {}, '€')))),
-      h('label', { class: 'chk' }, gift, ' Gift (free: logged as a stock adjustment, not a sale)'),
-      h('div', { class: 'selladd' }, h('button', { type: 'button', onclick: addToCart }, 'Add to cart'), quick),
-      h('p', { class: 'hint' }, 'Quick sale saves this one item at once: paid, today, no discount.'), addMsg),
-    form, sessionCard);
-  qty.addEventListener('input', drawQuick); price.addEventListener('input', drawQuick); drawQuick();
+  // ----- the two screens -----
+  const title = h('h2', {}, 'Sale');
+  const todayBtn = btn('cc', 'Today', () => show(view === 'today' ? 'sell' : 'today'));
+  const inSale = btn('cc on', '0 in sale', () => show('sell', form));
+  const sellView = h('div', { class: 'saleview' },
+    h('div', { class: 'picker' }, cats, tiles, h('div', { hidden: true }, h('b', { class: 'label' }, 'Size'), sizes), pickHint, itemCard, addMsg),
+    form,
+    h('div', { class: 'salefoot' }, add, quick, footSell));
+  const todayView = h('div', { class: 'todayview', hidden: true }, hero,
+    h('p', { class: 'hint' }, 'Below: your sales from the last 24 hours, and anything still waiting to be sent.'), ordersBox);
+  function show(name, target) {
+    view = name;
+    sellView.hidden = name !== 'sell'; todayView.hidden = name === 'sell'; inSale.hidden = name !== 'sell';
+    title.textContent = name === 'sell' ? 'Sale' : 'Today';
+    renderOrders();
+    if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); // the page may not be drawn yet
+  }
+  const el = h('div', { class: 'pos' }, h('div', { class: 'poshead' }, title, h('span', { class: 'sp' }), todayBtn, inSale), sellView, todayView);
 
   return { el, setRecent, openSale, setSkus(list) {
     skus = list; serverStock = Object.fromEntries(list.map(s => [s.sku, s.on_hand]));
-    drawPickers(); refreshProduct(); renderCart(); renderOrders(); pump();
+    drawPicker(); refreshProduct(); renderCart(); renderOrders(); pump();
   } };
 }
 

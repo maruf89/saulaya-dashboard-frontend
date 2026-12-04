@@ -1043,7 +1043,7 @@ async function shell() {
   const groups = [...NAV.map(([group, items]) => [group, items.filter(([p]) => canOpen(p))]), ['Plugins', pluginNav()]].filter(([, items]) => items.length);
   $('#app').replaceChildren(h('div', { class: 'shell' },
     h('nav', {}, h('h1', {}, 'Saulaya'), groups.map(([group, items]) => [h('div', { class: 'ng' }, group), items.map(([p, l]) => h('a', { href: '#/' + p, 'data-p': p }, l))]),
-      h('div', { class: 'who' }, h('span', {}, me.name), h('small', {}, me.role)),
+      h('div', { class: 'who' }, h('span', {}, me.name.split(' ')[0]), h('small', {}, me.role)),
       h('button', { onclick: () => logout() }, 'Log out')),
     h('main', { id: 'main' }), h('div', { id: 'msg' })));
   route();

@@ -7,7 +7,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `index.html` | The page; loads the scripts below |
 | `config.js` | Where the API is (`/api` = same address) |
 | `app.js` | Login, menu by role, the generic list/edit screens for purchases, recipes, products and so on, Overview, Costs, History |
-| `sell.js` | The sales calculator: **Sell** (with Quick sale), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), **Make a batch** |
+| `sell.js` | The sales calculator: **Sell** (Sale and Today screens, with Quick sell), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), **Make a batch** |
 | `users.js` | The **Users** page |
 | `plans.js` | **Plan batch** (button on Stock) and the **Plans** page |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
@@ -48,4 +48,4 @@ Updating later is step 1 again. The files are not fingerprinted; the nginx examp
 - **Finishing a plan:** **Mark as made** on each batch (it locks; **Edit batch info** corrects the record), then **Complete plan**. Completed plans are dimmed in the list and locked until **Reopen**. Every batch made is listed under **Make a batch**.
 - **Batch ref:** one pattern under **Settings**, offered at **Mark as made** and used on labels.
 - **Pending:** a purchase is pending until **Received** is ticked (its cost and prices count at once, its stock only then). A sale ticked as an order stays pending until **Mark done** (stock held at once; it counts in sales figures from the day it is marked done).
-- Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell shows your own sales of the last 24 hours. A clerk can change or delete those; editors and admins can change any.
+- Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell has two screens: **Sale** (product types, product, size, units, price, then the cart) and **Today** (your sales today, plus your sales of the last 24 hours with Edit and Delete). **Add to cart** and **Quick sell** stay at the bottom of the screen (after adding, the item is deselected and one **Sell** button takes their place); with something in the cart, Quick sell sells the cart together with the picked item, using the cart's discount, date, channel and notes. A clerk can change or delete those; editors and admins can change any.

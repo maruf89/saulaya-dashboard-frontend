@@ -137,6 +137,7 @@ label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px
   nav h1 { width: auto; margin: 0 8px 0 4px; flex: none; }
   nav .ng { display: none; }
   nav a, nav button { flex: none; margin: 0; white-space: nowrap; }
+  nav .who { flex: none; margin: 0 4px; line-height: 1.2; white-space: nowrap; }
   /* tables: long names wrap so the numbers stay on screen */
   th, td { padding: 7px 8px; }
   td:not(.num) { white-space: normal; min-width: 130px; max-width: 200px; }
@@ -152,6 +153,7 @@ label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px
 
 /* ---------- calculator, report, stock, users ---------- */
 nav .who { margin: 16px 8px 0; font-size: 13px; }
+@media (max-width: 700px) { nav .who { margin: 0 4px; } }
 nav .who span { display: block; overflow-wrap: anywhere; }
 nav .who small { text-transform: capitalize; }
 .sellgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
@@ -164,23 +166,7 @@ nav .who small { text-transform: capitalize; }
 .warnText { color: var(--accent); }
 .chk { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 14px; }
 .chk input { width: auto; }
-.qty { display: flex; gap: 8px; } .qty input { text-align: center; } .qty button { flex: none; width: 44px; font-size: 18px; padding: 4px; }
-ul.cart { list-style: none; padding: 0; margin: 8px 0; }
-ul.cart li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
-ul.cart li span { flex: 1; }
-.stats.tight { grid-template-columns: repeat(3, 1fr); margin: 14px 0; }
 .banner { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.order { border: 1px solid var(--line); border-left-width: 6px; border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
-.order.pending { border-left-color: var(--muted); color: var(--muted); }
-.order.done { border-left-color: var(--ok); }
-.order.failed { border-left-color: var(--danger); }
-.order.deleted .lines, .order.deleted .meta { text-decoration: line-through; opacity: .7; }
-.order .top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
-.order .status { font-weight: 400; font-size: 13px; text-align: right; }
-.order .lines { white-space: pre-line; font-size: 14px; margin-top: 4px; }
-.order .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
-.order .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.order .acts button { padding: 4px 12px; font-size: 14px; }
 .sk { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .sk .n { font-size: 22px; font-weight: 700; min-width: 3ch; text-align: right; }
 .sk small { color: var(--muted); display: block; }
@@ -192,10 +178,9 @@ ul.cart li span { flex: 1; }
   .reportgrid { grid-template-columns: 1fr; }
   .grid.two { grid-template-columns: 1fr 1fr; }
 }
-.stats.tight .stat { padding: 8px 10px; } .stats.tight .stat b { font-size: 16px; white-space: nowrap; }
 
 /* ---------- alternating rows, and weight that guides the eye ---------- */
-tbody tr:nth-child(even) td, .sk:nth-of-type(even), ul.cart li:nth-child(even), .kids .kidrow.line:nth-child(even) { background: var(--stripe); }
+tbody tr:nth-child(even) td, .sk:nth-of-type(even), .kids .kidrow.line:nth-child(even) { background: var(--stripe); }
 nav a:nth-of-type(even) { background: var(--stripe); }
 nav a { font-weight: 500; }
 nav a.on { background: var(--accent); font-weight: 700; }
@@ -204,7 +189,7 @@ th { font-weight: 700; }
 tbody td:first-child { font-weight: 600; }
 td.num { font-weight: 500; }
 td:not(.num):not(:first-child) { color: color-mix(in srgb, var(--ink) 82%, var(--muted)); }
-.sk, ul.cart li { padding-left: 8px; padding-right: 8px; }
+.sk { padding-left: 8px; padding-right: 8px; }
 .sk > div:first-child > div:first-child { font-weight: 600; }
 .sk small { font-weight: 400; font-style: italic; }
 .stat span { font-weight: 500; }
@@ -218,7 +203,6 @@ nav a:hover:not(.on) { background: color-mix(in srgb, var(--accent) 14%, var(--p
 .calcfor { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
 .calcfor input { width: 90px; }
 input[readonly] { opacity: .6; }
-.pickers label.f { margin-bottom: 8px; }
 .countbox { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .countbox label.f { flex: 1 1 160px; }
 
@@ -259,21 +243,85 @@ input.short { width: 100px; }
 .batch .grid.two, .card > .grid.two { margin-top: 12px; }
 @media (max-width: 700px) { .batch .grid.two, .card > .grid.two { grid-template-columns: 1fr; } }
 
-/* Sell: Add to cart and Quick sale. Quick sale is green and tall: it saves at once, one-handed at a stall. */
-.selladd { display: flex; flex-wrap: wrap; gap: 10px; }
-.selladd button { flex: 1 1 160px; min-height: 48px; }
-button.quick { background: var(--ok); border-color: var(--ok); color: var(--accent-ink); font-weight: 600; }
-button.quick:disabled { opacity: .45; cursor: default; }
-.sellgrid details.card { margin-top: 16px; }
-@media (max-width: 700px) {
-  /* one row pinned to the bottom of the screen while "Add item" is in view: under the thumb however long the pickers are */
-  .selladd { position: sticky; bottom: 0; z-index: 4; flex-wrap: nowrap; padding: 8px 0; background: var(--panel); }
-  .selladd button { flex: 1 1 0; min-height: 60px; }
-  .selladd button.quick { flex: 2 1 0; font-size: 17px; }
-  #msg, .msg-box { top: 8px; bottom: auto; } /* clear of those buttons */
-  .qty button { width: 56px; }
-  .qty input, .qty button { min-height: 48px; }
+/* ---------- Sell: built for one thumb at a stall ---------- */
+.pos { max-width: 920px; }
+.poshead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.poshead h2 { margin: 0; font-size: 26px; } .poshead .sp { flex: 1; }
+.pos button { min-height: 44px; }
+.pos button:disabled { opacity: .4; cursor: default; }
+.cc { flex: none; border-radius: 999px; padding: 8px 16px; font-weight: 600; white-space: nowrap; }
+.cc.on { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.pos .cc.bad { border-color: var(--danger); color: var(--danger); }
+.saleview { display: flex; flex-direction: column; gap: 16px; }
+.picker { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.chipsrow { display: flex; gap: 8px; overflow-x: auto; padding: 2px; }
+.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.opt { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; border-width: 2px; border-radius: 14px; padding: 10px 12px; font-weight: 700; line-height: 1.2; }
+.pos .opt { min-height: 58px; }
+.opt i { font-style: normal; color: var(--accent); }
+.opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.label { display: block; margin-bottom: 6px; }
+.seg { display: flex; gap: 4px; background: var(--stripe); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.seg button { flex: 1; border-color: transparent; background: transparent; font-weight: 700; }
+.seg button.on { background: var(--panel); border-color: var(--accent); }
+.itemcard, .checkout, .sale, .cartlines li, .empty { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.itemcard { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.itemname { font-size: 17px; } .itemcard .hint { margin: -6px 0 0; }
+.itemcard .chk { margin: 0; }
+.pos .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.row.line { border-top: 1px solid var(--line); padding-top: 10px; }
+.stepper { display: flex; align-items: center; gap: 8px; }
+.stepper b { min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
+.stepper input { width: 76px; text-align: center; font-size: 20px; font-weight: 700; padding: 6px 2px; appearance: textfield; }
+.stepper input::-webkit-inner-spin-button { display: none; }
+.pos .round { width: 52px; height: 52px; flex: none; border-radius: 50%; border: 0; background: var(--stripe); font-size: 24px; font-weight: 700; padding: 0; }
+.pill { border-radius: 999px; padding: 6px 12px; min-width: 44px; background: var(--stripe); font-weight: 700; }
+.pos .rm { width: 44px; flex: none; border-radius: 50%; border: 0; padding: 0; font-size: 20px; color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--panel)); }
+.cartbox { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 70px; min-width: 0; }
+.cartbox h3 { margin: 0; font-size: 20px; }
+.cartbox .banner, .cartbox .empty { margin: 0; }
+.empty { padding: 16px; color: var(--muted); }
+.cartlines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cartlines li { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; }
+.cartlines li div { flex: 1; min-width: 0; } .cartlines small { display: block; }
+.checkout { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.checkout .chk { margin: 4px 0; } .checkout details { margin: 0; }
+.checkout .big { font-size: 28px; }
+.sold { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; font-weight: 700; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--panel)); }
+.sold.bad { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--panel)); }
+.pos .sellbtn, .salefoot button { background: var(--ok); border-color: var(--ok); color: var(--accent-ink); font-weight: 700; border-radius: 16px; font-size: 17px; }
+.pos .sellbtn { min-height: 56px; }
+.salefoot { position: sticky; bottom: 0; z-index: 4; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 0; background: var(--bg); }
+.salefoot button { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.pos .salefoot button { min-height: 62px; }
+.salefoot .footsell { grid-column: 1 / -1; }
+.salefoot .addbtn { background: var(--accent); border-color: var(--accent); }
+.salefoot small { color: inherit; font-size: 14px; }
+@media (min-width: 900px) {
+  .saleview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .salefoot { position: static; grid-column: 1; }
+  .cartbox { grid-column: 2; grid-row: 1 / span 2; }
 }
+@media (max-width: 700px) { #msg, .msg-box { top: 8px; bottom: auto; } } /* clear of the pinned buttons */
+.todayview { max-width: 560px; display: flex; flex-direction: column; gap: 10px; }
+.hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 18px; border-radius: 20px; background: var(--accent); color: var(--accent-ink); }
+.hero span { display: block; font-weight: 600; } .hero > div:last-child { text-align: right; }
+.hero b { display: block; font-size: 40px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.salelist { display: flex; flex-direction: column; gap: 8px; }
+.sale { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-left-width: 6px; }
+.sale.done { border-left-color: var(--ok); }
+.sale.pending { border-left-color: var(--muted); }
+.sale.failed { border-left-color: var(--danger); }
+.sale.editing { border: 2px solid var(--accent); gap: 10px; }
+.sale.deleted .lines, .sale.deleted .meta { text-decoration: line-through; opacity: .7; }
+.sale .tot { font-size: 18px; font-variant-numeric: tabular-nums; }
+.sale .lines { white-space: pre-line; font-size: 14px; }
+.sale .meta { font-size: 13px; color: var(--muted); }
+.sale .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sale .acts button { flex: 1; border-radius: 999px; }
+.pos .sale .acts button.confirm { background: var(--danger); border-color: var(--danger); color: var(--accent-ink); }
+.editline { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.editline > .row:last-child { flex-wrap: wrap; }
 .lockratios { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; margin: .5em 0; }
 .lockratios input { width: auto; }
 div.lockratios { gap: .5em 1em; }
