@@ -35,7 +35,7 @@ server {
   # In case more than the site's files get copied here: never serve .git and the like, or the setup notes.
   # (.well-known stays open for the certificate renewal.)
   location ~ /\.(?!well-known/) { return 404; }
-  location ~ ^/(deploy/|README\.md|recipe\.test\.js) { return 404; }
+  location ~ ^/(deploy/|assets/|README\.md|recipe\.test\.js) { return 404; }
 
   # The API container listens on 127.0.0.1:8055 only. The trailing slash drops the /api prefix.
   location /api/ {
@@ -44,7 +44,7 @@ server {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    client_max_body_size 5m;
+    client_max_body_size 8m; # pictures are shrunk in the browser first
     proxy_read_timeout 60s;
   }
 

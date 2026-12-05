@@ -25,6 +25,10 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 
 This only hides things. The API refuses anything a role may not do (see `../backend/README.md`).
 
+## Website screens
+
+Pages, posts, menus and the site's look, for admins and editors (`website.js`). The writing box is `editor.bundle.js`, built from `../website/editor`: do not edit it by hand. Pictures are shrunk in the browser before upload. See [`../website/README.md`](../website/README.md).
+
 ## Local preview
 
 `cd ../backend && docker compose --profile dev up -d`, then http://localhost:8080. Edit the files and refresh; there is nothing to rebuild.
@@ -32,7 +36,7 @@ This only hides things. The API refuses anything a role may not do (see `../back
 ## Putting it on sales.saulaya.com
 
 1. Copy the files of this folder to the server, **without hidden folders (`.git` and the like), `deploy/` and this README**, into the folder nginx serves for the site:
-   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude README.md --exclude recipe.test.js ./ you@server:/var/www/sales.saulaya.com/`
+   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude assets --exclude README.md --exclude recipe.test.js ./ you@server:/var/www/sales.saulaya.com/`
 2. Merge the parts of `deploy/sales.saulaya.com.conf.example` into the existing `sales.saulaya.com` server block (your ssl lines stay). It serves the files, passes `/api/` to the API container on `127.0.0.1:8055`, rate-limits the login, blocks Directus' own admin screen and sets security headers.
 3. `sudo nginx -t && sudo systemctl reload nginx`.
 4. Open https://sales.saulaya.com and log in.

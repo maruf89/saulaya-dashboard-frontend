@@ -76,7 +76,9 @@ th.sort:hover { color: var(--ink); }
 a { color: var(--accent); }
 body { font-feature-settings: "tnum" 0; }
 nav .ng { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 10px 4px; }
-nav .ng:empty { margin-top: 10px; border-top: 1px solid var(--line); }
+nav summary.ng { display: flex; justify-content: space-between; cursor: pointer; list-style: none; padding: 4px 0; margin: 8px 10px 2px; }
+nav summary.ng::-webkit-details-marker { display: none; }
+nav summary.ng::after { content: '+'; } nav details[open] > summary.ng::after { content: '−'; }
 h3 small { font-weight: normal; font-size: 12px; margin-left: 6px; }
 .card { margin-bottom: 4px; }
 .head { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 10px 0; margin: -10px 0 8px; }
@@ -135,7 +137,8 @@ label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px
   /* menu: one row you swipe sideways, no group names */
   nav { flex-wrap: nowrap; overflow-x: auto; align-items: center; position: sticky; top: 0; z-index: 5; }
   nav h1 { width: auto; margin: 0 8px 0 4px; flex: none; }
-  nav .ng { display: none; }
+  nav .ngroup, nav .ngroup::details-content { display: contents; }
+  nav .ng, nav summary.ng { display: none; }
   nav a, nav button { flex: none; margin: 0; white-space: nowrap; }
   nav .who { flex: none; margin: 0 4px; line-height: 1.2; white-space: nowrap; }
   /* tables: long names wrap so the numbers stay on screen */
@@ -332,3 +335,28 @@ details.fold > small { display: block; }
 label.chk { white-space: normal; display: flex; gap: 8px; align-items: flex-start; }
 label.chk input { flex: none; width: auto; }
 tr.completed td { opacity: .55; }
+
+/* ---------- website: pictures, writing, menus ---------- */
+.gallerygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.shot { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.shot .thumb { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--stripe); }
+.shot .grip { width: auto; font-size: 13px; letter-spacing: 0; } .shot details { margin: 0; } .shot details input { margin-bottom: 4px; }
+.writer { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .writer { grid-template-columns: minmax(0, 1fr); } }
+.tabs { display: flex; gap: 4px; margin-bottom: 8px; } .tabs .tab.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.bigtitle { font-size: 22px; font-weight: 700; margin-bottom: 10px; }
+.writing { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); margin-bottom: 14px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); position: sticky; top: 52px; background: var(--panel); z-index: 2; border-radius: 8px 8px 0 0; }
+.toolbar button { min-width: 36px; padding: 5px 10px; } .toolbar button.on { background: var(--stripe); border-color: var(--accent); }
+.toolbar .blockpick { width: auto; }
+.ed-text { min-height: 320px; padding: 14px 18px; outline: none; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-text blockquote { border-left: 3px solid var(--accent); margin-left: 0; padding-left: 14px; }
+.ed-image { margin: 14px 0; display: grid; gap: 6px; } .ed-image img { max-width: 100%; max-height: 360px; border-radius: 6px; justify-self: start; }
+.ed-block { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 14px; margin: 12px 0; background: var(--stripe); font-weight: 600; }
+.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.seo { margin-bottom: 14px; } .seo label.f { margin-bottom: 10px; } label.f[data-count]::after { content: attr(data-count); font-size: 12px; color: var(--muted); }
+.snippet { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 14px; }
+.coverbox .preview { margin: 4px 0; max-width: 100%; }
+.menurow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.menurow select, .menurow input { width: auto; flex: 1 1 110px; min-width: 0; } .menurow .grip { width: auto; } .menurow .target { flex: 2 1 150px; display: flex; } .menurow button { flex: none; }
+input[type=color] { height: 40px; padding: 2px; }

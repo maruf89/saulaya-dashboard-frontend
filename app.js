@@ -22,11 +22,12 @@ const fmt = v => v == null ? '' : Array.isArray(v) ? v.join(', ') : typeof v ===
 const when = d => d.toLocaleString(undefined, d.getHours() || d.getMinutes() ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' });
 // Money and percent columns, by name. Labels never say "pct": the value carries the unit.
 const MONEY = new Set(['price', 'pack_price', 'total', 'unit_price', 'line_total', 'sale_price', 'ingredient_cost',
-  'ingredients_per_unit', 'labour_per_unit', 'packaging_per_unit', 'total_cost_per_unit', 'profit_per_unit', 'cost', 'profit', 'ingredients', 'packaging', 'labour', 'shipping_fee']);
+  'ingredients_per_batch', 'cost_without_labour', 'ingredients_per_unit', 'labour_per_unit', 'packaging_per_unit', 'total_cost_per_unit', 'profit_per_unit', 'cost', 'profit', 'ingredients', 'packaging', 'labour', 'shipping_fee']);
 const PCT = new Set(['discount_pct', 'margin_pct']);
 const eur = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
 const lbl = c => c.replace(/_pct$/, '').replace(/(.)_id$/, '$1').replace(/_/g, ' ');
 function cell(c, v, row) {
+  if (v instanceof Node) return v;
   if (v == null || v === '') return '';
   if (MONEY.has(c) || (c === 'value' && String(row?.key).includes('eur'))) return eur.format(Number(v));
   if (PCT.has(c)) return `${Math.round(Number(v) * 100) / 100}%`;
@@ -170,6 +171,14 @@ const VAT_DEFAULT = 20;
 const withVat = (amount, pct) => Number(amount) * (100 + (Number(pct) || 0)) / 100;
 const STATUS = ['live', 'draft', 'discontinued']; // discontinued: no longer made; sold off while stock lasts
 
+// A SKU's recipe: a link to it, or a button that starts one with the SKU filled in.
+function recipeLink(sku, has) {
+  const to = has ? `#/recipes/${encodeURIComponent(sku)}` : `#/recipes/new?sku=${encodeURIComponent(sku)}`;
+  return has ? h('a', { href: to, onclick: e => e.stopPropagation() }, 'Recipe ↗')
+    : h('button', { type: 'button', onclick: e => { e.stopPropagation(); location.hash = to; } }, '+ Create recipe');
+}
+const recipeSkus = async () => new Set((await api('/items/recipes?limit=-1&fields=sku')).map(r => r.sku));
+
 // a yes/no column of a list, shown as a word only when it needs attention
 const statusColumn = (rows, key, flagged, word) => rows.forEach(r => { const s = r[key] === flagged ? word : ''; delete r[key]; r.status = s; });
 const TABLES = {
@@ -200,7 +209,8 @@ const TABLES = {
     defaults: () => ({ adjusted_at: new Date().toISOString() }),
   },
   recipes: {
-    title: 'Recipes', pk: 'sku', sort: 'sku',
+    title: 'Recipes', pk: 'sku', sort: 'sku', newOnly: true, // a new one is offered only the keys that have none yet
+    intro: h('a', { href: '#/compare' }, 'Compare costs across products of one size ↗'),
     list: ['sku', 'units_per_batch', 'labour_minutes_per_batch', 'labels_per_unit'],
     fields: [skuRef, f('units_per_batch', 'n', { l: 'units per batch', hint: 'a unit is a jar or a pack' }), containerRef,
       f('lid_ingredient_id', 'ref', { ref: ['ingredients', 'id', 'name'], num: true, l: 'lid (optional)', filter: { kind: 'packaging', packaging_kind: 'lid' }, blank: 'no separate lid',
@@ -218,20 +228,23 @@ const TABLES = {
   },
   skus: {
     title: 'SKUs', pk: 'sku', sort: 'sku',
+    enrich: async rows => { const have = await recipeSkus(); rows.forEach(r => { r.recipe = recipeLink(r.sku, have.has(r.sku)); }); },
+    panel: async sku => [h('p', {}, recipeLink(sku, (await recipeSkus()).has(sku))),
+      await picturePanel((await api('/items/skus/' + encodeURIComponent(sku) + '?fields=product_id')).product_id, sku)],
     list: ['sku', 'product_id', 'size_value', 'size_unit', 'price', 'status'],
     fields: [f('sku'), f('product_id', 'ref', { ref: ['products', 'id', 'id'] }), f('size_value', 'n'), sel('size_unit', ['ml', 'g', 'unit']),
       f('price', 'n', { unit: '€' }), sel('status', STATUS), f('low_stock_at', 'n')],
     defaults: () => ({ currency: '€', status: 'draft', low_stock_at: 3 }),
   },
   products: {
-    title: 'Products', pk: 'id', sort: 'sort_order,id', order: 'sort_order', image: 'image_url',
+    title: 'Products', pk: 'id', sort: 'sort_order,id', order: 'sort_order', panel: id => picturePanel(id),
     list: ['id', 'category_id', 'status', 'sort_order'], enrich: productNames,
-    fields: [f('id'), f('category_id', 'ref', { ref: ['categories', 'id', 'id'] }), sel('status', STATUS), f('image_url')],
-    defaults: () => ({ status: 'draft' }), recipe: productRecipe,
+    fields: [f('id'), f('category_id', 'ref', { ref: ['categories', 'id', 'id'] }), sel('status', STATUS), f('on_website', 'b', { l: 'show on the website', hint: 'draft products never show' })],
+    defaults: () => ({ status: 'draft', on_website: true }), recipe: productRecipe,
     kids: [
       { table: 'product_translations', fk: 'product_id', title: 'Translations', tabs: 'lang', langs: ['en', 'fr', 'lt'],
-        fields: [f('name'), f('short_description', 'area'), f('full_description', 'area'), f('usage', 'area'),
-          f('benefits', 'area'), f('storage', 'area'), f('seo_title'), f('seo_description', 'area')] },
+        fields: [f('name'), f('tagline', 'text', { hint: 'one line under the name on the website' }), f('tags', 'text', { hint: 'small labels, separated by commas' }), f('short_description', 'area'), f('full_description', 'area'), f('usage', 'area'),
+          f('benefits', 'area'), f('storage', 'area'), f('seo_title'), f('seo_description', 'area'), f('slug', 'text', { l: 'web address', hint: 'empty = made from the name' })] },
     ],
   },
   // ingredients and supplies are two screens over one table, told apart by kind
@@ -301,8 +314,9 @@ async function settingsPage() {
 }
 const NAV = [
   ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['report', 'Report'], ['stock', 'Stock'], ['sales', 'Sales'], ['batch', 'Make a batch'], ['plans', 'Plans'], ['purchases', 'Purchases'], ['adjustments', 'Adjustments']]],
-  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
+  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs'], ['compare', 'Compare costs']]],
   ['Catalogue', [['products', 'Products'], ['skus', 'SKUs'], ['categories', 'Categories']]],
+  ['Website', [['web/pages', 'Pages'], ['web/posts', 'Posts'], ['web/menus', 'Menus'], ['web/site', 'Look & publish']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
 // Admin and editor see every page. This only hides things: the API refuses what a role may not do.
 const ACCESS = { analyst: ['overview', 'report', 'stock'], clerk: ['sell'], maker: ['plans', 'stock'] };
@@ -427,7 +441,7 @@ const fieldRow = (fl, el) => fl.k === 'notes' ? noteFold(fl, el) : h('label', { 
 
 // ---------- generic table ----------
 // Click a header to sort, click again to flip. Sorting reorders the existing rows, so row state survives.
-const sortKey = v => v == null || v === '' ? null : typeof v === 'number' ? v : typeof v === 'boolean' ? +v
+const sortKey = v => v instanceof Node ? v.textContent : v == null || v === '' ? null : typeof v === 'number' ? v : typeof v === 'boolean' ? +v
   : Array.isArray(v) ? v.join(', ').toLowerCase() : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : String(v).toLowerCase();
 const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true });
 
@@ -440,7 +454,7 @@ function table(rows, href, { hide = [], drag = false } = {}) {
   const body = h('tbody', {}, rows.map((r, i) => {
     const tr = h('tr', href ? { class: 'click', onclick: () => { location.hash = href(r); } } : {},
       drag ? h('td', { class: 'grip', title: 'Drag to reorder', onclick: e => e.stopPropagation() }, '⋮⋮') : '',
-      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : '') + (r._computed?.has(c) ? ' calc' : ''), title: cell(c, r[c], r) }, cell(c, r[c], r))));
+      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : '') + (r._computed?.has(c) ? ' calc' : ''), title: r[c] instanceof Node ? null : cell(c, r[c], r) }, cell(c, r[c], r))));
     tr._row = r; tr._i = i;
     return tr;
   }));
@@ -864,6 +878,10 @@ async function recordPage(cfg, table_, id) {
       api(`/items/${k.table}?limit=-1&sort=${k.sort || 'id'}&filter[${k.fk}][_eq]=${encodeURIComponent(id)}`)));
   }
   const els = cfg.fields.map(fl => fieldInput(fl, rec[fl.k], !isNew && fl.k === cfg.pk));
+  if (isNew && cfg.newOnly) {
+    const taken = new Set((await api(`/items/${coll}?limit=-1&fields=${cfg.pk}`)).map(r => String(r[cfg.pk])));
+    [...els[cfg.fields.findIndex(fl => fl.k === cfg.pk)].options].forEach(o => { if (taken.has(o.value)) o.remove(); });
+  }
   const boxes = kids.map((kid, i) => {
     if (kid.tabs) return translationsBox(kid, existing[i]);
     const box = h('div', {}, existing[i].map(r => kidRow(kid, r)));
@@ -926,12 +944,6 @@ async function recordPage(cfg, table_, id) {
       h('span', { class: 'sp' }),
       isNew ? '' : h('button', { type: 'button', class: 'danger', onclick: onDelete }, 'Delete')));
   if (hasLang) { setLang('en'); refreshPicker(); }
-  if (cfg.image) {
-    const src = els[cfg.fields.findIndex(fl => fl.k === cfg.image)], img = h('img', { class: 'preview', alt: '' });
-    const show = () => { img.src = src.value.trim(); img.hidden = !src.value.trim(); };
-    src.addEventListener('input', show); show();
-    formEl.querySelector('.card').append(img);
-  }
   if (cfg.live) {
     const live = await cfg.live({ id, val: k => els[cfg.fields.findIndex(fl => fl.k === k)].value,
       rows: () => kids.flatMap((kid, i) => kid.tabs ? [] : [...boxOf(i).children].filter(d => d._els)) }); // rows: the sale lines
@@ -978,12 +990,51 @@ async function overviewPage() {
 }
 async function costsPage() {
   const have = new Set((await api('/items/recipes?limit=-1&fields=sku')).map(r => r.sku));
-  return [h('h2', {}, 'Costs and margin per unit'), h('p', { class: 'muted' }, 'All amounts are per unit. Click a row to open its recipe. Blank cells mean the recipe is missing something (see Overview).'),
+  return [h('h2', {}, 'Costs and margin per unit'), h('p', {}, h('a', { href: '#/compare' }, 'Compare one category and size ↗')), h('p', { class: 'muted' }, 'All amounts are per unit. Click a row to open its recipe. Blank cells mean the recipe is missing something (see Overview).'),
     table((await view('recipe_cost_per_unit')).map(r => ({ sku: r.sku, price: r.sale_price, cost: r.total_cost_per_unit,
       cost_without_labour: r.ingredients_per_unit == null || r.packaging_per_unit == null ? null : Math.round((Number(r.ingredients_per_unit) + Number(r.packaging_per_unit)) * 100) / 100,
       profit: r.profit_per_unit,
       margin_pct: r.margin_pct, ingredients: r.ingredients_per_unit, packaging: r.packaging_per_unit, labour: r.labour_per_unit,
       units_per_batch: r.units_per_batch })), r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`)];
+}
+// The recipe's "Costs as you edit" figures, side by side for every product of one category and size.
+async function comparePage() {
+  const [costs, skus, products, cats] = await Promise.all([view('recipe_cost_per_unit'),
+    api('/items/skus?limit=-1&sort=sku&fields=sku,product_id,size_value,size_unit,price,status'),
+    api('/items/products?limit=-1&fields=id,category_id'), api('/items/categories?limit=-1&sort=sort_order&fields=id')]);
+  const names = products.map(p => ({ id: p.id })), catNames = cats.map(c => ({ id: c.id }));
+  await Promise.all([productNames(names), categoryNames(catNames)]);
+  const nameOf = id => names.find(n => n.id === id)?.name || id, catOf = k => products.find(p => p.id === k.product_id)?.category_id;
+  const sizeOf = k => `${Number(k.size_value)} ${k.size_unit}`;
+  const asked = new URLSearchParams(location.hash.split('?')[1] || '');
+  const category = h('select', {}, cats.filter(c => skus.some(k => catOf(k) === c.id)).map(c => opt(c.id, catNames.find(n => n.id === c.id).name || c.id, c.id === asked.get('category'))));
+  const size = h('select'), out = h('div');
+  const round = v => Math.round(v * 100) / 100, num = v => v == null ? null : Number(v);
+  function sizes(keep) {
+    const here = skus.filter(k => catOf(k) === category.value), count = s => here.filter(k => sizeOf(k) === s).length;
+    const all = [...new Set(here.sort((a, b) => a.size_value - b.size_value).map(sizeOf))];
+    const most = [...all].sort((a, b) => count(b) - count(a))[0]; // start where there is most to compare
+    size.replaceChildren(...all.map(s => opt(s, s, s === (all.includes(keep) ? keep : most))));
+  }
+  function draw() {
+    history.replaceState(null, '', `${location.pathname}${location.search}#/compare?category=${encodeURIComponent(category.value)}&size=${encodeURIComponent(size.value)}`);
+    const have = new Set(costs.map(c => c.sku));
+    const rows = skus.filter(k => catOf(k) === category.value && sizeOf(k) === size.value && k.status !== 'discontinued').map(k => {
+      const c = costs.find(x => x.sku === k.sku) || {};
+      const ing = num(c.ingredients_per_unit), pack = num(c.packaging_per_unit), units = num(c.units_per_batch);
+      return { product: nameOf(k.product_id), recipe: recipeLink(k.sku, have.has(k.sku)),
+        ingredients_per_batch: ing == null || !units ? null : ing * units, // from the rounded per-unit figure: off by cents at most
+        ingredients: ing, packaging: pack, cost_without_labour: ing == null || pack == null ? null : round(ing + pack),
+        labour: num(c.labour_per_unit), cost: num(c.total_cost_per_unit), price: num(k.price), profit: num(c.profit_per_unit), margin_pct: num(c.margin_pct) };
+    });
+    out.replaceChildren(rows.length ? table(rows, null) : h('p', { class: 'muted' }, 'No SKU of this size.'));
+  }
+  category.addEventListener('change', () => { sizes(size.value); draw(); });
+  size.addEventListener('change', draw);
+  sizes(asked.get('size'));
+  if (category.value) draw(); else out.append(h('p', { class: 'muted' }, 'No SKUs yet.'));
+  return [h('h2', {}, 'Compare costs'), h('p', { class: 'muted' }, 'Per unit unless it says per batch, from the saved recipes and today’s prices. Blank cells mean the recipe is missing something. Click a column to sort.'),
+    h('div', { class: 'card period' }, fieldRow({ l: 'Category' }, category), fieldRow({ l: 'Size' }, size)), out];
 }
 // Admin only: every change with who made it, and a button to put it back.
 async function historyPage() {
@@ -1023,14 +1074,17 @@ async function route() {
   const id = rawId && decodeURIComponent(rawId), name = page || landing();
   if (!canOpen(name)) { location.hash = '#/' + landing(); return; }
   if (id === 'new' && TABLES[name]?.newHref) { location.replace(TABLES[name].newHref); return; }
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (name === 'plugins' ? location.hash.slice(2).split('?')[0] : name)));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === (name === 'plugins' ? location.hash.slice(2).split('?')[0]
+    : name === 'web' ? 'web/' + ({ page: 'pages', post: 'posts' }[id] || id || 'pages') : name)));
+  const here = document.querySelector('nav a.on')?.closest('details');
+  if (here) here.open = true;
   refCache = {};
   const main = $('#main');
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
     const cfg = TABLES[name];
-    const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
-      : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'batch' ? await stockPage(true) : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
+    const out = name === 'overview' ? await overviewPage() : name === 'compare' ? await comparePage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
+      : name === 'web' ? await webPage(id, location.hash.slice(2).split('?')[0].split('/')[2]) : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'batch' ? await stockPage(true) : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await (cfg.page ? cfg.page(id) : recordPage(cfg, name, id)) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
@@ -1040,9 +1094,14 @@ async function shell() {
   try { me = await api('/saulaya/me'); }
   catch (e) { return logout(e.message === 'Not allowed' ? 'This account has no role yet. Ask an admin.' : e.message); }
   await loadPlugins();
-  const groups = [...NAV.map(([group, items]) => [group, items.filter(([p]) => canOpen(p))]), ['Plugins', pluginNav()]].filter(([, items]) => items.length);
+  const groups = [...NAV.map(([group, items]) => [group, items.filter(([p]) => canOpen(p.split('/')[0]))]), ['Plugins', pluginNav()]].filter(([, items]) => items.length);
+  // desktop: each group folds; phone: one row, every link in it
+  const phone = matchMedia('(max-width: 700px)');
+  const link = ([p, l]) => h('a', { href: '#/' + p, 'data-p': p, onclick: () => scrollTo(0, 0) }, l);
+  const menu = groups.map(([group, items]) => h('details', { class: 'ngroup', open: phone.matches }, h('summary', { class: 'ng' }, group), items.map(link)));
+  phone.onchange = () => menu.forEach(d => { d.open = phone.matches || !!d.querySelector('a.on'); });
   $('#app').replaceChildren(h('div', { class: 'shell' },
-    h('nav', {}, h('h1', {}, 'Saulaya'), groups.map(([group, items]) => [h('div', { class: 'ng' }, group), items.map(([p, l]) => h('a', { href: '#/' + p, 'data-p': p }, l))]),
+    h('nav', {}, h('h1', {}, 'Saulaya'), menu,
       h('div', { class: 'who' }, h('span', {}, me.name.split(' ')[0]), h('small', {}, me.role)),
       h('button', { onclick: () => logout() }, 'Log out')),
     h('main', { id: 'main' }), h('div', { id: 'msg' })));

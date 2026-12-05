@@ -565,7 +565,7 @@ async function reportPage() {
       h('p', { class: 'hint' }, 'With a time set, sales are matched by when they were entered, not by their sale date.')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: run }, 'Run report')), msg);
   setTimeout(run, 0);
-  return [h('h2', {}, 'Report'), h('div', { class: 'reportgrid' }, form, out)];
+  return [h('h2', {}, 'Report'), canOpen('compare') ? h('p', {}, h('a', { href: '#/compare' }, 'Compare costs by category and size ↗')) : '', h('div', { class: 'reportgrid' }, form, out)];
 }
 
 // Semicolon-separated, comma decimals, UTF-8 with BOM: opens correctly in French Excel
