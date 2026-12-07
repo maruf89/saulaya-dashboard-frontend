@@ -7,7 +7,7 @@
 (function (core) {
   const { swapTmp, hasTmp, newTmp } = core;
   const uid = () => 'ob-' + newTmp().slice(4);
-  const retryable = e => e instanceof TypeError || (e && (e.status >= 500 || e.auth)); // no connection, the server is down, or the login ran out: try again later
+  const retryable = e => e instanceof TypeError || (e && (e.status >= 500 || e.auth || e.code === 'REQUEST_IN_PROGRESS')); // no connection, the server is down, the login ran out, or the first try of this save is still running: try again later
   const LIVE = ['waiting', 'sending', 'failed', 'blocked'];
 
   // store: { all(), put(entry), del(id) }

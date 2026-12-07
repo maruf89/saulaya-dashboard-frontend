@@ -97,7 +97,7 @@ async function rawApi(path, opts = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const msg = j.errors?.[0]?.message || j.error || r.statusText, used = /violates foreign key constraint .* on table "(\w+)"/.exec(msg);
-    throw Object.assign(new Error(used && /^delete/i.test(msg) ? `Can't delete: it is still used in ${used[1].replace(/_/g, ' ')}. Remove it there first.` : msg), { status: r.status });
+    throw Object.assign(new Error(used && /^delete/i.test(msg) ? `Can't delete: it is still used in ${used[1].replace(/_/g, ' ')}. Remove it there first.` : msg), { status: r.status, code: j.errors?.[0]?.extensions?.code });
   }
   return j.data;
 }

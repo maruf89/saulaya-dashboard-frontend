@@ -27,6 +27,17 @@ test('runs entries in order', async () => {
   assert.deepStrictEqual(await ob.list(), []); // done entries are cleared
 });
 
+test('"already running" from the server waits and resends with the same key, it does not fail the save', async () => {
+  let busy = true;
+  const { ob, calls } = rig((req, n) => { if (n === 1 && busy) { busy = false; throw Object.assign(http(409, 'Try again shortly'), { code: 'REQUEST_IN_PROGRESS' }); } return {}; });
+  await ob.add(edit({ label: 'a' }));
+  await ob.run();
+  assert.deepStrictEqual(await left(ob), [['a', 'waiting']]);
+  await ob.run();
+  assert.strictEqual(calls[0].key, calls[1].key);
+  assert.deepStrictEqual(await ob.list(), []);
+});
+
 test('a network error pauses and leaves the rest waiting; the retry reuses the same key', async () => {
   let fail = true;
   const { ob, calls } = rig((req, n) => { if (n === 2 && fail) { fail = false; throw net(); } return {}; });
