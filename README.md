@@ -12,7 +12,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `plans.js` | **Plan batch** (button on Stock) and the **Plans** page |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
 | `offline-core.js`, `outbox.js`, `offline.js`, `offline-ui.js` | Working offline: helpers, the queue of changes made offline, the data cache and the writes (`offline.js`), the status bar and sync list (`offline-ui.js`). `node offline-core.test.js`, `node outbox.test.js`, `node offline.test.js` check them |
-| `sw.js`, `manifest.webmanifest`, `icons/` | The installable app: the worker keeps the page files for offline, the manifest and icons make it installable. The icons are the emblem from `website/assets/logo.svg` (without the wordmark) on the cream app background; to change them, re-render the three PNGs (192, 512 and the 180 `apple-touch-icon`) |
+| `sw.js`, `manifest.webmanifest`, `icons/` | The installable app: the worker keeps the page files for offline, the manifest and icons make it installable. The icons are the emblem from `website/assets/logo.svg` (without the wordmark) in white on the app's gold; to change them, re-render the three PNGs (192, 512 and the 180 `apple-touch-icon`) |
 | `style.css`, `sortable.min.js` | Look, and drag-to-reorder |
 | `deploy/` | nginx: `sales.saulaya.com.conf.example` for the server, `dev-nginx.conf` for the local preview |
 
