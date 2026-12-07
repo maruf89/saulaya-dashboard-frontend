@@ -550,6 +550,12 @@ async function reportPage() {
       h('details', { open: list.length > 0 && list.length <= 10 }, h('summary', {}, `Purchases (${list.length})`),
         list.length ? table(list, p => `#/purchases/${p.id}`, { hide: ['id', 'shipping_fee'] }) : h('p', { class: 'muted' }, 'No purchases in this period.'))];
   }
+  function salesList(r) {
+    const sales = salesOf(r.rows);
+    return h('details', { class: 'fold', open: sales.length > 0 && sales.length <= 10 }, h('summary', {}, `Sales in this period (${sales.length})`),
+      r.truncated ? h('p', { class: 'hint' }, 'Only the sales in the first 20,000 lines are listed.') : '',
+      table(sales, canOpen('sales') ? s => `#/sales/${encodeURIComponent(s.sale_id)}` : null));
+  }
   function render(r, bought) {
     const s = r.summary, notes = [];
     if (r.mode === 'time_entered') notes.push('Matched by time entered, not sale date.');
@@ -564,7 +570,9 @@ async function reportPage() {
         h('h3', {}, 'By product'), grid(['Product', 'Units', 'Net'], r.by_product.map(p => [`${p.name} (${p.size})`, p.units, eur.format(p.net)])),
         h('h3', {}, 'By channel'), grid(['Channel', 'Orders', 'Net'], r.by_channel.map(c => [c.channel, c.orders, eur.format(c.net)])),
         h('h3', {}, 'By day'), grid(['Day', 'Orders', 'Net'], r.by_day.map(d => [d.day, d.orders, eur.format(d.net)])),
-        h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))])].filter(Boolean));
+        salesList(r),
+        h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))],
+      canOpen('sales') ? h('p', {}, h('a', { href: '#/sales' }, 'All sales, including pending orders →')) : '')].filter(Boolean));
   }
   applyPreset();
   const form = h('div', { class: 'card' }, fieldRow({ l: 'Period' }, preset),
@@ -575,7 +583,7 @@ async function reportPage() {
       h('p', { class: 'hint' }, 'With a time set, sales are matched by when they were entered, not by their sale date.')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: run }, 'Run report')), msg);
   setTimeout(run, 0);
-  return [h('h2', {}, 'Report'), canOpen('compare') ? h('p', {}, h('a', { href: '#/compare' }, 'Compare costs by category and size ↗')) : '', h('div', { class: 'reportgrid' }, form, out)];
+  return [h('h2', {}, 'Report'), canOpen('costs') ? h('p', {}, h('a', { href: '#/costs' }, 'Costs and margin by category and size ↗')) : '', h('div', { class: 'reportgrid' }, form, out)];
 }
 
 // Semicolon-separated, comma decimals, UTF-8 with BOM: opens correctly in French Excel
@@ -594,10 +602,11 @@ function downloadCsv(r) {
 }
 
 // ---------- Stock ----------
-async function stockPage(batchOnly) { // true: the Make a batch page (the form and every batch)
+async function stockPage(batchOnly) { // true: only the make-a-batch form and the batches made, as folds for the Batches page
   const canEdit = isEditor();
-  const [rows, batches] = await Promise.all([api('/saulaya/sell/stock'),
-    canEdit && batchOnly ? api('/items/stock_batches?limit=-1&sort=-made_at,-id&fields=id,sku,made_at,quantity,batch_ref,from_plan') : []]);
+  const [rows, batches, adjusted] = await Promise.all([api('/saulaya/sell/stock'),
+    canEdit && batchOnly ? api('/items/stock_batches?limit=-1&sort=-made_at,-id&fields=id,sku,made_at,quantity,batch_ref,from_plan').catch(() => null) : [],
+    canEdit && !batchOnly ? api('/items/adjustments?limit=20&sort=-adjusted_at&fields=id,adjusted_at,sku,quantity_change,reason').catch(() => null) : []]);
   const reqIds = {};
   const shownRows = rows.filter(s => s.status === 'live' || (s.status === 'discontinued' ? s.on_hand > 0 : s.on_hand !== 0)); // draft, or discontinued with nothing left, stay out of the list
   // grouped by category; the Stock heading sorts within each group: first click low to high, next high to low, and so on
@@ -645,7 +654,7 @@ async function stockPage(batchOnly) { // true: the Make a batch page (the form a
     make: stockForm('make', 'Make a batch', 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).', '/saulaya/make-batch',
       [fieldRow({ l: 'Product' }, mSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Units made' }, mQty), fieldRow({ l: 'Batch ref (optional)' }, mRef))],
       () => ({ sku: mSku.value, units: Number(mQty.value), ref: mRef.value || null }), r => `Batch #${r.id} recorded: stock added, ingredients taken out`),
-    add: stockForm('add', 'Add stock', 'For stock that was not made from a recipe: it does not take ingredients out. For a batch you made, use Make a batch.', '/saulaya/sell/add-stock',
+    add: stockForm('add', 'Add stock', 'For stock that was not made from a recipe: it does not take ingredients out. For a batch you made, use Batches.', '/saulaya/sell/add-stock',
       [fieldRow({ l: 'Product' }, aSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Quantity' }, aQty), fieldRow({ l: 'Date' }, aDate)),
         fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ k: 'notes', l: 'Notes (optional)' }, aNotes)],
       () => ({ sku: aSku.value, quantity: Number(aQty.value), date: aDate.value, batch_ref: aBatch.value, notes: aNotes.value }), r => `Added. On hand now: ${r.on_hand}`),
@@ -654,12 +663,18 @@ async function stockPage(batchOnly) { // true: the Make a batch page (the form a
         fieldRow({ l: 'Reason' }, jReason), h('datalist', { id: 'reasons' }, ['Gift', 'Sample', 'Breakage', 'Recount'].map(r => h('option', { value: r })))],
       () => ({ sku: jSku.value, quantity_change: Number(jQty.value), date: jDate.value, reason: jReason.value }), r => `Saved. On hand now: ${r.on_hand}`),
   };
-  if (batchOnly) return [h('h2', {}, 'Make a batch'), cards.make, h('h3', {}, 'Batches made'),
-    h('p', { class: 'hint' }, 'Includes those marked as made on a plan. Click one to correct or remove it.'),
-    table(batches.map(({ from_plan, ...b }) => ({ ...b, source: from_plan ? 'plan' : '' })), r => `#/stock_batches/${r.id}`, { hide: ['id'] })];
+  const asked = hashParam('do') === 'make', makeFold = batchOnly ? h('details', { class: 'fold', open: asked }, h('summary', {}, 'Make a batch without a plan'), cards.make) : null;
+  if (batchOnly && asked) setTimeout(() => makeFold.scrollIntoView({ block: 'start' }), 0); // below the plans
+  if (batchOnly) return [makeFold,
+    h('details', { class: 'fold' }, h('summary', {}, batches ? `Batches made (${batches.length})` : 'Batches made'),
+      batches ? [h('p', { class: 'hint' }, 'Includes those marked as made on a plan. Click one to correct or remove it.'),
+        table(batches.map(({ from_plan, ...b }) => ({ ...b, source: from_plan ? 'plan' : '' })), r => `#/stock_batches/${r.id}`, { hide: ['id'] })]
+        : h('p', { class: 'muted' }, 'Needs a connection.'))];
   const show = key => cards[key]?.scrollIntoView({ behavior: 'smooth', block: 'start' }); // below the list on a phone
   if (cards[hashParam('do')]) setTimeout(() => show(hashParam('do')), 0);
-  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Stock'), h('span', { class: 'sp' }),
-    h('button', { type: 'button', onclick: () => { location.hash = '#/batch'; } }, 'Make a batch'), planBtn),
-    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.add, cards.adjust))];
+  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Stock'), h('span', { class: 'sp' }), planBtn),
+    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.add, cards.adjust,
+      h('details', { class: 'fold' }, h('summary', {}, 'Recent adjustments'),
+        adjusted ? table(adjusted, r => `#/adjustments/${r.id}`, { hide: ['id'] }) : h('p', { class: 'muted' }, 'Needs a connection.'),
+        h('p', {}, h('a', { href: '#/adjustments' }, 'All adjustments →')))))];
 }

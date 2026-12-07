@@ -344,9 +344,10 @@ async function siteSettingsPage() {
 }
 
 // #/web/pages  #/web/posts  #/web/page/3  #/web/post/new  #/web/menus  #/web/site
-function webPage(what, id) {
+async function webPage(what, id) {
   if (what === 'page' || what === 'post') return entryPage(what, id || 'new');
-  if (what === 'menus') return menusPage();
-  if (what === 'site') return siteSettingsPage();
-  return entryList(what === 'posts' ? 'post' : 'page');
+  const here = ['posts', 'menus', 'site'].includes(what) ? what : 'pages';
+  const tabs = h('div', { class: 'tabs' }, [['pages', 'Pages'], ['posts', 'Posts'], ['menus', 'Menus'], ['site', 'Look & publish']]
+    .map(([k, label]) => h('a', { class: 'tab' + (k === here ? ' on' : ''), 'aria-current': k === here ? 'page' : null, href: '#/web/' + k }, label)));
+  return [tabs, await (here === 'menus' ? menusPage() : here === 'site' ? siteSettingsPage() : entryList(here === 'posts' ? 'post' : 'page'))];
 }

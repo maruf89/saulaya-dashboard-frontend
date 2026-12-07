@@ -1,3 +1,6 @@
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# the real nginx config of the live server: kept on this machine only
+deploy/saulaya.conf

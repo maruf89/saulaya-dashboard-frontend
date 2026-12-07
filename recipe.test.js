@@ -84,3 +84,18 @@ planReset(reset, refs);
 assert.deepStrictEqual([reset.units, reset.waste_pct, reset.lines.map(l => +l.amount.toFixed(4))], [20, 10, [1815, 605, 25, 20, 40]]);
 assert.strictEqual(planReset(reset, { ...refs, lines: [] }), false);
 console.log('plan sums ok');
+
+const { lastToMake } = require('./recipe.js');
+assert.strictEqual(lastToMake([{ id: 'a' }, { id: 'b', made: {} }], 'a'), true);
+assert.strictEqual(lastToMake([{ id: 'a' }, { id: 'b' }], 'a'), false);
+assert.strictEqual(lastToMake([{ id: 'a' }], 'a'), true); // a plan of one batch
+assert.strictEqual(lastToMake([{ id: 'a', made: {} }], 'a'), false);
+console.log('last to make ok');
+
+const { salesOf } = require('./recipe.js');
+const line = (sale_id, date, quantity, line_total) => ({ sale_id, date, channel: 'Market', quantity, line_total });
+assert.deepStrictEqual(salesOf([line('S-1', '2026-12-01', 2, 0.1), line('S-2', '2026-12-02', 1, null), line('S-1', '2026-12-01', 1, '0.2')]), [
+  { sale_id: 'S-2', date: '2026-12-02', channel: 'Market', items: 1, total: 0 }, // newest first; no price counts as 0
+  { sale_id: 'S-1', date: '2026-12-01', channel: 'Market', items: 3, total: 0.3 }]);
+assert.deepStrictEqual(salesOf([]), []);
+console.log('sales list ok');

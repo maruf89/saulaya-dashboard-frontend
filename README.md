@@ -7,9 +7,9 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `index.html` | The page; loads the scripts below |
 | `config.js` | Where the API is (`/api` = same address) |
 | `app.js` | Login, menu by role, the generic list/edit screens for purchases, recipes, products and so on, Overview, Costs, History |
-| `sell.js` | The sales calculator: **Sell** (Sale and Today screens, with Quick sell), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), **Make a batch** |
+| `sell.js` | The sales calculator: **Sell** (Sale and Today screens, with Quick sell), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), the make-a-batch form |
 | `users.js` | The **Users** page |
-| `plans.js` | **Plan batch** (button on Stock) and the **Plans** page |
+| `plans.js` | The **Batches** page (plans, one-off batches, batches made) and **Plan batch** (also on Stock) |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
 | `offline-core.js`, `outbox.js`, `offline.js`, `offline-ui.js` | Working offline: helpers, the queue of changes made offline, the data cache and the writes (`offline.js`), the status bar and sync list (`offline-ui.js`). `node offline-core.test.js`, `node outbox.test.js`, `node offline.test.js` check them |
 | `sw.js`, `manifest.webmanifest`, `icons/` | The installable app: the worker keeps the page files for offline, the manifest and icons make it installable. The icons are the emblem from `website/assets/logo.svg` (without the wordmark) in white on the app's gold; to change them, re-render the three PNGs (192, 512 and the 180 `apple-touch-icon`) |
@@ -20,10 +20,10 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 
 | Role | Menu |
 |---|---|
-| Admin, Editor | Everything: Overview, Sell, Report, Stock, Sales, Plans, Purchases, Adjustments, Recipes, Ingredients, Costs, Products, SKUs, Categories, Users, Settings |
+| Admin, Editor | Everything: Overview, Sell, Stock, Batches, Purchases, Report, Recipes, Ingredients, Supplies, Suppliers, Costs, Products, Categories, Website, Users, History (admin only), Settings, Plugins. Sales open from Report, adjustments from Stock, SKUs from their product |
 | Analyst | Overview (sales and stock only), Report, Stock (list only) |
 | Clerk | Sell |
-| Maker | Plans (read, own notes, mark as made), Stock (list only, no prices) |
+| Maker | Batches (read, own notes, mark as made, complete a plan), Stock (list only, no prices) |
 
 This only hides things. The API refuses anything a role may not do (see `../backend/README.md`).
 
@@ -51,7 +51,7 @@ Updating later is step 1 again. If the nginx example changed, compare it with th
 
 - Logins are kept in the browser (local storage), so a refresh or a closed tab does not log you out; they end after the API's refresh-token lifetime (7 days by default) or on Log out. Sales waiting to be sent are kept in the browser (local storage) until the server confirms them, so a dropped connection at the market does not lose a sale.
 - **Plans:** units may have decimals (10.2 = ten jars and some for testers: ingredients for 10.2; jars, lids, labels and stock for 10). **Lock ratios** is ticked on every batch: changing one ingredient scales the others, the units (e.g. to 10.2) and labour; jars, lids and labels follow the whole units. **Reset ratios** puts the ingredients back to today's recipe for the batch's units and waste %.
-- **Finishing a plan:** **Mark as made** on each batch (it locks; **Edit batch info** corrects the record), then **Complete plan**. Completed plans are dimmed in the list and locked until **Reopen**. Every batch made is listed under **Make a batch**.
+- **Finishing a plan:** **Mark as made** on each batch (it locks; **Edit batch info** corrects the record), then **Complete plan**. Marking the last batch asks whether to complete the plan. Completed plans fold away on **Batches** and are locked until an editor **Reopens** them. Every batch made is listed on **Batches**.
 - **Batch ref:** one pattern under **Settings**, offered at **Mark as made** and used on labels.
 - **Pending:** a purchase is pending until **Received** is ticked (its cost and prices count at once, its stock only then). A sale ticked as an order stays pending until **Mark done** (stock held at once; it counts in sales figures from the day it is marked done).
 - Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell has two screens: **Sale** (product types, product, size, units, price, then the cart) and **Today** (your sales today, plus your sales of the last 24 hours with Edit and Delete). **Add to cart** and **Quick sell** stay at the bottom of the screen (after adding, the item is deselected and one **Sell** button takes their place); with something in the cart, Quick sell sells the cart together with the picked item, using the cart's discount, date, channel and notes. A clerk can change or delete those; editors and admins can change any.
@@ -62,6 +62,6 @@ The dashboard is an installable web app: no app store, no registration. **Androi
 
 - **Opened before, or fetched after login:** every list, the stock, Sell's products and the views are saved on the phone when you log in; a record page (a recipe, an ingredient) is saved once you have opened it. A grey bar at the top says "Offline" and how old the data on screen is.
 - **Changes made offline** (editing, adding or deleting a record, a stock count, a sale in Sell) wait on the phone and are sent by themselves when the connection is back. The bar counts them; tap it for the list. **Newest wins by the time the change was made:** if someone changed the same field after you did, their value stays and the list says so (and History › Revert can put either back). A stock count is added as a difference against the stock when it syncs, and its note says when it was counted.
-- **Not offline:** picture uploads, the website screens, new plans, Make a batch and "Mark as made", users, Label Layout, Report, and the Sell page's edit/delete/mark-done on an old sale. They say "Needs a connection".
+- **Not offline:** picture uploads, the website screens, new plans, one-off batches and "Mark as made", users, Label Layout, Report, and the Sell page's edit/delete/mark-done on an old sale. They say "Needs a connection".
 - **Logging out** with changes waiting asks first; they stay on the phone, under that login, and are sent after the next login.
 - The cache is removed on logout, and never shared between logins on the same phone.
