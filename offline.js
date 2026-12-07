@@ -80,6 +80,24 @@ const Offline = (() => {
     return rows.length ? Object.assign({}, ...rows) : null;
   }
 
+  // what a queued change would look like: the cached lists and record copies show it at once, as if it were saved
+  const isRow = (r, pk) => r && typeof r === 'object' && [r.id, r.sku].some(v => v != null && String(v) === String(pk));
+  async function localEcho(kind, tbl, pk, fields) {
+    const here = `/items/${tbl}/${encodeURIComponent(pk)}`;
+    for (const c of await kv.all('cache')) {
+      if (c.user !== user || !(c.path === `/items/${tbl}` || c.path.startsWith(`/items/${tbl}?`) || c.path.startsWith(`/items/${tbl}/`))) continue;
+      if (c.path.startsWith(`/items/${tbl}/`)) { // a record copy: only this record's
+        if (c.path.split('?')[0] !== here || !c.data || Array.isArray(c.data)) continue;
+        if (kind === 'delete') { await kv.del('cache', c.k); continue; }
+        c.data = { ...c.data, ...fields };
+      } else if (Array.isArray(c.data)) { // a list: the columns it has
+        c.data = kind === 'delete' ? c.data.filter(r => !isRow(r, pk))
+          : c.data.map(r => (isRow(r, pk) ? { ...r, ...Object.fromEntries(Object.entries(fields).filter(([k]) => k in r)) } : r));
+      } else continue;
+      await kv.put('cache', c);
+    }
+  }
+
   // ---- writes ----
   const WORD = { create: 'New', edit: 'Edit', delete: 'Delete' };
   async function write(method, path, opts = {}, label) {
@@ -107,6 +125,7 @@ const Offline = (() => {
     for (const p of marks[g.id] || []) await outbox.noteCreated(g.id, p); // what this save already made on the server, in case the rest fails
     delete marks[g.id];
     await outbox.add(e);
+    if (item?.pk != null && (kind === 'delete' || e.tbl)) await localEcho(kind, item.tbl, item.pk, e.body);
     return kind === 'create' ? { [pkField]: e.tmp } : null;
   }
   // everything written inside fn is one save: if a step fails when it syncs, the records the save made are removed again
@@ -116,13 +135,14 @@ const Offline = (() => {
   }
 
   async function sync() {
-    if (!outbox || !send || !loggedIn() || isOffline()) return null;
+    if (!outbox || !send || !loggedIn() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
     const r = await outbox.run();
     if (!r.paused) netDown = false;
     else netDown = true; // the server could not be reached or is down: the bar says so until the next try works
     notes.push(...r.notes); notify();
     return r;
   }
+  async function probe() { try { await send('/server/ping', { method: 'GET' }); } catch { /* still down */ } } // any answer clears the offline flag (see authFetch)
   async function wipe() { for (const c of await kv.all('cache')) await kv.del('cache', c.k); }
   async function prefetch(extra = []) {
     for (const p of [...PREFETCH, ...extra]) {
@@ -132,7 +152,7 @@ const Offline = (() => {
   }
 
   return {
-    init, kinds, cachePut, cachedGet, write, group: inGroup, sync, wipe, prefetch,
+    init, kinds, cachePut, cachedGet, write, group: inGroup, sync, wipe, prefetch, probe, pageDone: notify,
     get outbox() { return outbox; }, notes, on: f => listeners.add(f),
     online: () => !isOffline(), alive: () => { if (netDown) { netDown = false; notify(); } },
     noteServerDate: h => { offset = serverOffset(h, Date.now()); },

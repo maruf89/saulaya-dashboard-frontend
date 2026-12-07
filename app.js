@@ -1109,7 +1109,7 @@ async function route() {
     const out = name === 'overview' ? await overviewPage() : name === 'compare' ? await comparePage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
       : name === 'web' ? await webPage(id, location.hash.slice(2).split('?')[0].split('/')[2]) : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'batch' ? await stockPage(true) : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await (cfg.page ? cfg.page(id) : recordPage(cfg, name, id)) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
-    if (mine === navId) main.replaceChildren(...out.flat(Infinity)); // pages may nest groups of elements
+    if (mine === navId) { main.replaceChildren(...out.flat(Infinity)); Offline.pageDone(); } // pages may nest groups of elements
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
 }
 
@@ -1130,8 +1130,9 @@ async function shell() {
   $('#app').replaceChildren(h('div', { class: 'shell' },
     h('nav', {}, h('h1', {}, 'Saulaya'), menu,
       h('div', { class: 'who' }, h('span', {}, me.name.split(' ')[0]), h('small', {}, me.role)),
-      h('button', { onclick: () => logout() }, 'Log out')),
+      h('button', { onclick: askLogout }, 'Log out')),
     h('main', { id: 'main' }), h('div', { id: 'msg' })));
+  mountOfflineBar();
   route();
   Offline.sync().then(() => Offline.prefetch(Object.entries(TABLES).filter(([n, c]) => Array.isArray(c.list) && canOpen(n)).map(([n, c]) => listUrl(c, n)))).catch(() => {});
 }

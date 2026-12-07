@@ -143,6 +143,24 @@ test('wipe clears the cache and keeps the queue', async () => {
   assert.strictEqual((await O.outbox.list()).length, 1);
 });
 
+test('an offline edit also updates the cached copies, so the lists show it', async () => {
+  const { O } = boot({ online: false });
+  await O.cachePut('/items/ingredients?limit=-1&fields=id,name,price', [{ id: 3, name: 'Honey', price: 5 }, { id: 4, name: 'Wax', price: 2 }]);
+  await O.cachePut('/items/ingredients/3', { id: 3, name: 'Honey', price: 5, notes: null });
+  await O.write('PATCH', '/items/ingredients/3', { body: { price: 9, notes: 'x' } });
+  const list = (await O.cachedGet('/items/ingredients?limit=-1&fields=id,name,price')).data;
+  assert.deepStrictEqual(plain(list), [{ id: 3, name: 'Honey', price: 9 }, { id: 4, name: 'Wax', price: 2 }]); // only the columns the list has
+  assert.deepStrictEqual(plain((await O.cachedGet('/items/ingredients/3')).data), { id: 3, name: 'Honey', price: 9, notes: 'x' });
+});
+
+test('an offline delete removes the row from the cached list', async () => {
+  const { O } = boot({ online: false });
+  await O.cachePut('/items/ingredients?limit=-1', [{ id: 3 }, { id: 4 }]);
+  await O.write('DELETE', '/items/ingredients/3', {});
+  assert.deepStrictEqual(plain((await O.cachedGet('/items/ingredients?limit=-1')).data), [{ id: 4 }]);
+  assert.strictEqual(await O.cachedGet('/items/ingredients/3'), null);
+});
+
 test('the clock offset from a Date header shifts madeAt', async () => {
   const { O } = boot({ online: false });
   O.noteServerDate(new Date(Date.now() + 3600e3).toUTCString());
