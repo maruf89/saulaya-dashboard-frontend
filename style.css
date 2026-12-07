@@ -330,11 +330,12 @@ input.short { width: 100px; }
 div.lockratios { gap: .5em 1em; }
 div.lockratios label { margin: 0; }
 details.fold > summary { cursor: pointer; padding: 6px 0; }
+details.fold.card { margin: 0 0 14px; }
+details.fold > summary.bar { margin: 0; list-style: none; } details.fold > summary.bar::-webkit-details-marker { display: none; } details.fold > summary.bar h3::before { content: '▸ '; } details.fold[open] > summary.bar h3::before { content: '▾ '; }
 details.fold > textarea, details.fold > input { width: 100%; box-sizing: border-box; }
 details.fold > small { display: block; }
 label.chk { white-space: normal; display: flex; gap: 8px; align-items: flex-start; }
 label.chk input { flex: none; width: auto; }
-tr.completed td { opacity: .55; }
 
 /* ---------- website: pictures, writing, menus ---------- */
 .gallerygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
@@ -343,7 +344,7 @@ tr.completed td { opacity: .55; }
 .shot .grip { width: auto; font-size: 13px; letter-spacing: 0; } .shot details { margin: 0; } .shot details input { margin-bottom: 4px; }
 .writer { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
 @media (max-width: 900px) { .writer { grid-template-columns: minmax(0, 1fr); } }
-.tabs { display: flex; gap: 4px; margin-bottom: 8px; } .tabs .tab.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; } .tabs a.tab { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: inherit; } .tabs .tab.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .bigtitle { font-size: 22px; font-weight: 700; margin-bottom: 10px; }
 .writing { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); margin-bottom: 14px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); position: sticky; top: 52px; background: var(--panel); z-index: 2; border-radius: 8px 8px 0 0; }

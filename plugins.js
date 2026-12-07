@@ -31,8 +31,7 @@ const pluginsOverview = () => pluginList.length && typeof isEditor === 'function
 const pluginsOpen = () => !!(pluginsOverview() || pluginNavItems().length);
 
 function pluginNav() {
-  return [...(pluginsOverview() ? [['plugins', 'Plugins']] : []),
-    ...pluginNavItems().map(({ p, c }) => [`plugins/${p.id}/${c.page}`, c.label])];
+  return pluginNavItems().map(({ p, c }) => [`plugins/${p.id}/${c.page}`, c.label]);
 }
 
 function pluginDialog(title, node, { onClose } = {}) {

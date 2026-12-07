@@ -84,4 +84,16 @@ function planTotals(items) {
   const rank = r => (r.kind === 'ingredient' ? 0 : 1);
   return { rows: [...rows.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)), labour };
 }
-if (typeof module !== 'undefined') module.exports = { recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
+// true when marking this batch as made leaves nothing else to make
+function lastToMake(items, id) { return items.every(i => (i.id === id) !== !!i.made); }
+// report lines (oldest first) as one row per sale, newest first
+function salesOf(rows) {
+  const sales = new Map();
+  for (const r of rows) {
+    const s = sales.get(r.sale_id) || { sale_id: r.sale_id, date: r.date, channel: r.channel, items: 0, total: 0 };
+    s.items += r.quantity; s.total = Math.round((s.total + Number(r.line_total || 0)) * 100) / 100;
+    sales.set(r.sale_id, s);
+  }
+  return [...sales.values()].reverse();
+}
+if (typeof module !== 'undefined') module.exports = { salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };

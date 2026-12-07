@@ -1,5 +1,5 @@
 'use strict';
-// Batch plans: the Plan batch dialog (opened from Stock) and the Plans page. The sums are in recipe.js.
+// Batch plans: the Plan batch dialog (opened from Stock and Batches) and the Batches page. The sums are in recipe.js.
 // Loaded before app.js; it uses h(), api(), view(), table(), amt(), note() and `me` from there, only after the page has started.
 
 // Unsaved work, kept until saved or discarded (logging out clears it)
@@ -61,20 +61,27 @@ async function planDialog(stock) {
 
 async function plansPage(id) {
   if (id) return planPage(id);
-  const rows = (await api('/saulaya/plans')).sort((a, b) => !!a.completed_at - !!b.completed_at) // open plans first
-    .map(p => ({ id: p.id, name: p.name, created_by: p.created_by, created: p.created_at, batches_made: `${p.made} of ${p.batches}`, status: p.completed_at ? '✓ completed' : 'open' }));
-  const list = table(rows, r => `#/plans/${r.id}`, { hide: ['id'] });
-  list.querySelectorAll('tbody tr').forEach(tr => tr.classList.toggle('completed', tr._row.status !== 'open'));
-  return [h('h2', {}, 'Plans'),
-    isEditor() ? h('p', { class: 'muted' }, 'Start a plan with Plan batch on the ', h('a', { href: '#/stock' }, 'Stock page'), '.',
-      planDrafts.get('new') ? [' ', h('a', { href: '#/plans/new' }, 'Continue the unsaved plan →')] : '') : '',
-    list];
+  const all = (await api('/saulaya/plans')).map(p => ({ id: p.id, name: p.name, created_by: p.created_by, created: p.created_at, batches_made: `${p.made} of ${p.batches}`, done: !!p.completed_at }));
+  const listOf = done => all.filter(p => p.done === done).map(({ done: _, ...p }) => p);
+  const list = rows => table(rows, r => `#/plans/${r.id}`, { hide: ['id'] });
+  const open = listOf(false), completed = listOf(true), editor = isEditor();
+  const planBtn = h('button', { class: 'primary', type: 'button', onclick: async () => {
+    planBtn.disabled = true;
+    try { await planDialog(await api('/saulaya/sell/stock')); } catch (e) { note(e.message, true); } finally { planBtn.disabled = false; }
+  } }, 'Plan batch');
+  // the one-off form and the batches made are extras: the plans still show when they cannot be fetched
+  const extras = editor ? await stockPage(true).catch(e => [h('p', { class: 'muted' }, `Batches made: ${e.message}`)]) : [];
+  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Batches'), h('span', { class: 'sp' }), editor ? planBtn : ''),
+    editor && planDrafts.get('new') ? h('p', {}, h('a', { href: '#/plans/new' }, 'Continue the unsaved plan →')) : '',
+    open.length ? list(open) : h('p', { class: 'muted' }, 'No open plans.'),
+    completed.length ? h('details', { class: 'fold' }, h('summary', {}, `Completed plans (${completed.length})`), list(completed)) : '',
+    ...extras];
 }
 
 async function planPage(id) {
   const isNew = id === 'new', editor = isEditor();
   let draft = planDrafts.get(id), dropped = false;
-  if (isNew && !(draft && editor)) return [h('p', { class: 'muted' }, 'No unsaved plan. Start one with Plan batch on the Stock page.')];
+  if (isNew && !(draft && editor)) return [h('p', { class: 'muted' }, 'No unsaved plan. Start one with Plan batch on the Batches page.')];
   const saved = isNew ? null : await api(`/saulaya/plans/${encodeURIComponent(id)}`);
   const completed = !!saved?.completed_at, edit = editor && !completed; // a completed plan is locked until reopened
   // shortcut: edits made on an older version cannot be merged, they are dropped. Merge them if two people often edit one plan.
@@ -93,7 +100,7 @@ async function planPage(id) {
   const makeButtons = [], saveBtn = h('button', { class: 'primary', type: 'button' }, 'Save');
   const discard = h('button', { type: 'button', onclick: () => {
     if (!confirm(isNew ? 'Discard this unsaved plan?' : 'Discard your unsaved changes?')) return;
-    planDrafts.del(id); if (isNew) location.hash = '#/stock'; else route();
+    planDrafts.del(id); if (isNew) location.hash = '#/plans'; else route();
   } }, 'Discard');
   const showDirty = () => {
     saveBtn.disabled = !dirty; discard.hidden = !dirty;
@@ -118,10 +125,10 @@ async function planPage(id) {
 
   const setCompleted = async done => {
     if (done && dirty) return note('Save the plan first', true);
-    if (done && !confirm('Mark this plan as completed? It is locked until reopened.')) return;
+    if (done) return askComplete();
     try {
-      await api(`/saulaya/plans/${id}/complete`, { method: 'POST', body: { version: saved.version, done } });
-      await route(); note(done ? 'Plan completed' : 'Plan reopened');
+      await api(`/saulaya/plans/${id}/complete`, { method: 'POST', body: { version: saved.version, done: false } });
+      await route(); note('Plan reopened');
     } catch (e) { note(e.message, true); }
   };
   // asked in the page: browsers can silently suppress their own prompt boxes, and then the button seems dead
@@ -131,9 +138,14 @@ async function planPage(id) {
     const box = h('dialog', { class: 'plandialog', 'aria-label': 'Mark as made', oncancel: ev => { ev.preventDefault(); close(); } },
       h('form', { onsubmit: async ev => {
         ev.preventDefault(); go.disabled = true;
+        const at = location.hash;
         try {
           const r = await api(`/saulaya/plans/${id}/make`, { method: 'POST', body: { item: it.id, version: saved.version, ref: ref.value.trim() } });
-          close(); await route(); note(`${it.name} marked as made: batch #${r.id}`);
+          close();
+          const done = `${it.name} marked as made: batch #${r.id}`;
+          if (location.hash !== at) return note(done);
+          if (lastToMake(doc.data.items, it.id)) return askComplete(done);
+          await route(); note(done);
         } catch (e) { go.disabled = false; note(e.message, true); }
       } },
       h('h3', {}, `Mark ${it.name} × ${near(it.units)} as made?`),
@@ -141,6 +153,31 @@ async function planPage(id) {
       need.length ? h('p', { class: 'warnText' }, 'Short of: ' + need.join(', ')) : '',
       fieldRow({ l: 'Batch ref (optional)', hint: 'from the pattern in Settings; change or clear it as you like' }, ref),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: close }, 'Cancel'), h('span', { class: 'sp' }), go)));
+    addEventListener('hashchange', close);
+    document.body.append(box); box.showModal();
+  };
+  // madeNote: set when this follows marking the last batch as made
+  const askComplete = async madeNote => {
+    const at = location.hash;
+    const stay = async (msg, bad) => { await route(); note(msg, bad); };
+    let version = saved.version;
+    // marking the batch changed the plan, so completing needs the new version
+    if (madeNote) try { ({ version } = await api(`/saulaya/plans/${id}`)); } catch (e) { return stay(`${madeNote}. ${e.message}`, true); }
+    if (location.hash !== at) return;
+    const go = h('button', { class: 'primary', type: 'submit' }, 'Complete plan');
+    const close = () => { box.close(); box.remove(); removeEventListener('hashchange', close); };
+    const later = () => { close(); if (madeNote) stay(madeNote); };
+    const box = h('dialog', { class: 'plandialog', 'aria-label': 'Complete plan', oncancel: ev => { ev.preventDefault(); later(); } },
+      h('form', { onsubmit: async ev => {
+        ev.preventDefault(); go.disabled = true;
+        try {
+          await api(`/saulaya/plans/${id}/complete`, { method: 'POST', body: { version, done: true } });
+          close(); location.hash = '#/plans'; note('Plan completed');
+        } catch (e) { close(); stay(e.message, true); }
+      } },
+      h('h3', {}, madeNote ? 'That was the last batch. Complete the plan?' : 'Complete the plan?'),
+      h('p', {}, madeNote ? `${madeNote}. ` : '', 'A completed plan is locked until an editor reopens it.'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: later }, 'Not now'), h('span', { class: 'sp' }), go)));
     addEventListener('hashchange', close);
     document.body.append(box); box.showModal();
   };
@@ -218,18 +255,19 @@ async function planPage(id) {
       testers.textContent = `Stock gets ${Math.floor(it.units)} units. The extra ${near(it.units - Math.floor(it.units))} uses ingredients only (testers).`;
     };
     showTesters(); refresh.push(showTesters);
-    const make = h('button', { class: 'primary', type: 'button', onclick: () => {
+    const make = h('button', { class: 'primary', type: 'button', onclick: e => {
+      e.preventDefault(); // the button sits in the fold's title row: it must not fold the batch
       if (dirty) return note('Save the plan first, then mark it as made', true);
       const need = planTotals([it]).rows.filter(r => r.todo - (stock[r.ingredient_id] || 0) > 0.00005).map(r => r.name);
       askMade(it, need);
     } }, 'Mark as made');
     if (!it.made) makeButtons.push(make);
     const only = doc.data.items.length === 1;
-    return h('div', { class: 'card batch' },
-      h('div', { class: 'bar' }, h('h3', {}, it.name, it.made ? h('span', { class: 'tag' }, '🔒 made') : ''), h('span', { class: 'sp' }),
-        it.made || completed ? '' : make,
-        editable ? h('button', { type: 'button', class: 'danger', disabled: only, title: only ? 'A plan needs at least one batch: delete the plan instead' : '',
-          onclick: () => { doc.data.items = doc.data.items.filter(i => i !== it); changed(); route(); } }, 'Remove') : ''),
+    const count = h('span', { class: 'muted' }), showCount = () => { count.textContent = `× ${near(it.units)}`; };
+    showCount(); refresh.push(showCount);
+    return h('details', { class: 'fold card batch', open: !it.made },
+      h('summary', { class: 'bar' }, h('h3', {}, it.name, ' ', count, it.made ? h('span', { class: 'tag' }, '🔒 made') : ''), h('span', { class: 'sp' }),
+        it.made || completed ? '' : make),
       it.made ? [h('p', { class: 'muted' }, `Made ${when(new Date(it.made.at))}${saved?.users[it.made.user_id] ? ' by ' + saved.users[it.made.user_id] : ''}`), batchInfo(it)] : '',
       h('div', { class: 'batchnums' },
         h('label', {}, 'Units ', num(() => it.units, v => planScale(it, 'units', v), { min: 1, max: 10000 })),
@@ -244,6 +282,8 @@ async function planPage(id) {
             changed(); await route(); note('Ingredients reset to the recipe');
           } catch (e) { note(e.message, true); }
         } }, 'Reset ratios'),
+        h('button', { type: 'button', class: 'danger', disabled: only, title: only ? 'A plan needs at least one batch: delete the plan instead' : '',
+          onclick: () => { doc.data.items = doc.data.items.filter(i => i !== it); changed(); route(); } }, 'Remove batch'),
         h('small', {}, 'Locked: changing one ingredient changes the others and the units. Untick to change one alone.')) : '',
       h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
         h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, l.name, l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
@@ -254,7 +294,7 @@ async function planPage(id) {
   }
 
   function completeRow() {
-    if (!edit || isNew) return completed ? h('p', { class: 'muted' }, `Completed ${when(new Date(saved.completed_at))}.`) : '';
+    if (isNew || completed) return completed ? h('p', { class: 'muted' }, `Completed ${when(new Date(saved.completed_at))}.`) : '';
     const left = doc.data.items.filter(i => !i.made).length;
     return h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', disabled: !!left, onclick: () => setCompleted(true) }, 'Complete plan'),
       left ? h('small', {}, `${left} batch${left === 1 ? '' : 'es'} still to mark as made.`) : '');
@@ -262,17 +302,17 @@ async function planPage(id) {
 
   const cards = doc.data.items.map(batchCard);
   drawTotals(); showDirty();
-  return [h('div', { class: 'bar head' }, h('h2', {}, h('a', { class: 'crumb', href: '#/plans' }, 'Plans'), ' › ', isNew ? 'New' : saved.name), h('span', { class: 'sp' }), isNew ? '' : await pluginSlot('plan.action', { planId: id, dirty: () => !!planDrafts.get(id) }),
+  return [h('div', { class: 'bar head' }, h('h2', {}, h('a', { class: 'crumb', href: '#/plans' }, 'Batches'), ' › ', isNew ? 'New' : saved.name), h('span', { class: 'sp' }), isNew ? '' : await pluginSlot('plan.action', { planId: id, dirty: () => !!planDrafts.get(id) }),
     completed ? h('span', { class: 'tag' }, '✓ completed') : '',
     edit ? [saveBtn, discard] : '',
     editor && completed ? h('button', { type: 'button', onclick: () => setCompleted(false) }, 'Reopen') : '',
     editor && !isNew ? h('button', { type: 'button', class: 'danger', onclick: remove }, 'Delete') : ''),
     dropped ? h('p', { class: 'note err' }, 'This plan was changed after your unsaved edits, so they were discarded.') : '',
-    h('div', { class: 'card' },
+    h('details', { class: 'fold card', open: isNew || !!(doc.data.notes || doc.data.maker_notes) }, h('summary', {}, 'Plan details'),
       edit ? fieldRow({ l: 'Name' }, h('input', { type: 'text', maxlength: 100, value: doc.name, oninput: e => { doc.name = e.target.value; changed(); } })) : '',
       saved ? h('p', { class: 'hint' }, `Created ${when(new Date(saved.created_at))} by ${saved.users[saved.created_by] || '?'} · last saved ${when(new Date(saved.updated_at))} by ${saved.users[saved.updated_by] || '?'}`)
         : h('p', { class: 'hint' }, 'Not saved yet: others cannot see it.'),
       notes(doc.data, null)),
-    h('h3', {}, 'Total materials'), totals,
+    h('details', { class: 'fold card', open: doc.data.items.some(i => !i.made) }, h('summary', {}, 'Total materials'), totals),
     h('h3', {}, 'Batches'), cards, completeRow()];
 }
