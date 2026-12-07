@@ -7,7 +7,9 @@
 (function (core) {
   const { swapTmp, hasTmp, newTmp } = core;
   const uid = () => 'ob-' + newTmp().slice(4);
-  const retryable = e => e instanceof TypeError || (e && (e.status >= 500 || e.auth || e.code === 'REQUEST_IN_PROGRESS')); // no connection, the server is down, the login ran out, or the first try of this save is still running: try again later
+  const retryable = e => e instanceof TypeError || (e && ([502, 503, 504].includes(e.status) || e.auth || e.code === 'REQUEST_IN_PROGRESS')); // no connection, the server is down, the login ran out, or the first try of this save is still running: try again later
+  // A 500 is not in that list: it is the database refusing (a rule or trigger), where waiting would hold the whole queue for ever,
+  // or the database being unreachable. `later` below asks the server which.
   const LIVE = ['waiting', 'sending', 'failed', 'blocked'];
 
   // store: { all(), put(entry), del(id) }
@@ -16,6 +18,9 @@
   // kinds: { [intent]: async entry -> { method, path, body } | null }, run just before an 'intent' entry is sent
   function createOutbox({ store, send, check, onChange = () => {}, kinds = {}, fmtTime = at => String(at || '').slice(11, 16) }) {
     let running = null;
+    // /saulaya/me reads the database: if that fails too, the 500 was an outage and everything waits
+    const databaseDown = () => send({ method: 'GET', path: '/saulaya/me' }).then(() => false, e => e instanceof TypeError || e.status >= 500);
+    const later = async err => retryable(err) || (err?.status === 500 && await databaseDown());
     const ordered = async () => (await store.all()).sort((a, b) => a.seq - b.seq);
     const nextSeq = async () => Math.max(0, ...(await store.all()).map(e => e.seq || 0)) + 1;
 
@@ -27,7 +32,7 @@
     }
     // a create the screen sent straight to the server inside a group: remembered so a later failure of the group can delete it again
     async function noteCreated(group, path) {
-      await store.put({ id: uid(), seq: await nextSeq(), group, kind: 'created', method: 'DELETE', path, rollbackPath: path, rollback: true, state: 'done', notes: [] });
+      await store.put({ id: uid(), seq: await nextSeq(), group, kind: 'created', method: 'DELETE', path, rollbackPath: path, state: 'done', notes: [] });
     }
 
     // delete the records a failed group made; stops at a network error and picks up again on the next run
@@ -35,7 +40,7 @@
       for (const e of await ordered()) {
         if (!e.rollback || e.rolledBack) continue;
         try { await send({ method: 'DELETE', path: e.rollbackPath }); }
-        catch (err) { if (retryable(err)) return false; /* already gone or refused: nothing more to do */ }
+        catch (err) { if (await later(err)) return false; /* already gone or refused: nothing more to do */ }
         e.rolledBack = true; await store.put(e);
       }
       return true;
@@ -73,7 +78,7 @@
         let req;
         if (e.kind === 'intent') {
           try { req = await (kinds[e.intent] ? kinds[e.intent](e) : null); }
-          catch (err) { if (retryable(err)) return { notes, paused: true }; await failGroup(all, e, err); continue; }
+          catch (err) { if (await later(err)) return { notes, paused: true }; await failGroup(all, e, err); continue; }
           if (!req) { e.state = 'done'; await store.put(e); continue; }
         } else {
           const r = swapTmp({ method: e.method, path: e.path, body: e.body, pk: e.pk }, ids);
@@ -82,7 +87,7 @@
           if (e.kind === 'edit' && e.tbl && r.pk != null && req.body && !hasTmp(e.pk).length) {
             let c;
             try { c = await check({ tbl: e.tbl, pk: r.pk, fields: Object.keys(req.body), since: e.madeAt }); }
-            catch (err) { if (retryable(err)) return { notes, paused: true }; c = { logged: false }; }
+            catch (err) { if (retryable(err) || err.status >= 500) return { notes, paused: true }; c = { logged: false }; } // a broken check must not mean overwrite
             if (!c.logged) say(e, `No change history for ${e.tbl}: sent as it is (the last to sync wins).`);
             else if (c.deleted) { say(e, `Skipped ${e.label}: it was deleted${c.by ? ' by ' + c.by : ''} after your change.`); e.state = 'done'; await store.put(e); continue; }
             else if (c.stale.length) {
@@ -100,7 +105,7 @@
           if (e.kind === 'create') e.realId = data?.[e.pkField || 'id'] ?? null;
           await store.put(e);
         } catch (err) {
-          if (retryable(err)) { e.state = 'waiting'; await store.put(e); return { notes, paused: true }; }
+          if (await later(err)) { e.state = 'waiting'; await store.put(e); return { notes, paused: true }; }
           await failGroup(all, e, err);
         }
       }

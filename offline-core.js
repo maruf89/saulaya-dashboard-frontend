@@ -59,4 +59,13 @@ function countMovement(d, sum, fmt, nowIso) {
   return { method: 'POST', path: '/items/ingredient_movements', body: { ingredient_id: Number(d.ingredientId), quantity: diff, reason: 'adjustment', notes } };
 }
 
-if (typeof module !== 'undefined') module.exports = { countMovement, changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp, parseItemPath, writeKind, wantsKey };
+// Sell's unsent sales are shared by every open copy of the app. `theirs` is the list another copy just saved.
+// What this copy is sending right now (`inFlight`, its id), and what it already shows as saved, stay as they are.
+function mergeSales(mine, theirs, inFlight) {
+  const own = new Map(mine.map(o => [o.id, o])), listed = new Set(theirs.map(o => o.id));
+  return [...theirs.map(o => (o.id === inFlight && own.get(o.id) ? own.get(o.id)
+    : o.state === 'sending' ? { ...o, state: 'queued' } : o)),
+    ...mine.filter(o => !listed.has(o.id) && (o.state === 'ok' || o.id === inFlight))];
+}
+
+if (typeof module !== 'undefined') module.exports = { mergeSales, countMovement, changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp, parseItemPath, writeKind, wantsKey };

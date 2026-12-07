@@ -15,7 +15,7 @@ function presetRange(name) {
     all: [ALL_TIME, t] }[name] || null;
 }
 const ALL_TIME = '2000-01-01'; // before the first sale
-const round2 = n => Math.round(n * 100) / 100;
+const round2 = n => Math.round(+(n * 100).toFixed(6)) / 100; // toFixed first: 1.275 must round up, as the database does
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + '00000000';
 const clone = o => JSON.parse(JSON.stringify(o));
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -85,6 +85,7 @@ function makeSell() {
   const STORE = 'pendingOrders:' + me.id;
   let skus = [], serverStock = {}, cart = [], editingId = null, orders = [], sending = false;
   let held = false; // a send found no connection: nothing is tried again until the phone is online
+  let inFlight = null; // the id this copy of the app is sending
   let view = 'sell', draft = null, delId = null, lastSold = null; // which screen, the sale edited in place, the one asked about, the last new one
   try { orders = JSON.parse(lsGet(STORE) || '[]').map(o => o.state === 'sending'
     ? { ...o, state: 'error', retry: true, error: 'The page closed before a reply arrived. Retry is safe.' } : o); } catch { orders = []; }
@@ -108,6 +109,12 @@ function makeSell() {
     return { sub: round2(sub), total: round2(total), disc: round2(sub - total), unpriced };
   }
   const persist = () => lsSet(STORE, JSON.stringify(orders.filter(o => o.state !== 'ok')));
+  // another open copy of the app changed the unsent sales: take its list in, or the next save here would wipe them
+  addEventListener('storage', e => {
+    if (e.key !== STORE) return;
+    try { orders = mergeSales(orders, JSON.parse(e.newValue || '[]'), inFlight); } catch { return; }
+    renderOrders(); refreshProduct();
+  });
 
   const money = n => eur.format(n);
   const btn = (cls, text, onclick, attrs = {}) => h('button', { type: 'button', class: cls, onclick, ...attrs }, text);
@@ -364,8 +371,8 @@ function makeSell() {
     held = false;
     const o = orders.find(x => x.state === 'queued');
     if (!o) return;
-    sending = true; o.state = 'sending'; persist(); renderOrders(); refreshProduct();
-    try { await send(o); } finally { sending = false; }
+    sending = true; inFlight = o.id; o.state = 'sending'; persist(); renderOrders(); refreshProduct();
+    try { await send(o); } finally { sending = false; inFlight = null; }
     if (o.state === 'error') note(o.error, true); // the list of sales may be off screen on a phone
     persist(); renderOrders(); refreshProduct(); if (!held) pump();
   }
@@ -635,7 +642,7 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
       reqIds[key] ||= newId(); btn.disabled = true; say(msg, 'Saving…');
       try {
         const r = await api(path, { method: 'POST', body: { request_id: reqIds[key], ...body() } });
-        reqIds[key] = null; await route(); note(okText(r)); // the page is redrawn: only a toast survives it
+        reqIds[key] = null; await route(); note(r ? okText(r) : 'Saved on this phone: it is sent when you are back online'); // the page is redrawn: only a toast survives it
       } catch (e) { say(msg, 'Not saved: ' + e.message, 'err'); } finally { btn.disabled = false; }
     } }, h('h3', { style: 'margin-top:0' }, title), hint ? h('p', { class: 'hint' }, hint) : '', fields, h('div', { class: 'actions' }, btn), msg);
     return f;

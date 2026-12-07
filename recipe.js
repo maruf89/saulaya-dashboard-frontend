@@ -96,4 +96,21 @@ function salesOf(rows) {
   }
   return [...sales.values()].reverse();
 }
-if (typeof module !== 'undefined') module.exports = { salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
+// the ingredient list for a label: each ingredient of the recipe once, largest amount first
+// shortcut: grams and millilitres are compared as plain numbers (never converted), so the list stays editable
+function labelOrder(lines) {
+  const sum = new Map();
+  for (const l of lines) if (l.ingredient_id) sum.set(Number(l.ingredient_id), (sum.get(Number(l.ingredient_id)) || 0) + (Number(l.amount) || 0));
+  return [...sum].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+// What to delete and create so an ordered list (unique positions) ends up as on the page. A changed list is replaced whole,
+// never renumbered in place: that takes two writes to one field, and offline sync drops the second.
+function replaceList(rows, existing, key, order) {
+  const empty = r => r[key] == null || r[key] === '';
+  if (rows.some(r => r.id && empty(r))) throw new Error('A line has no ingredient: choose one or remove the line');
+  const want = rows.filter(r => !empty(r)).map(({ id, ...r }, i) => ({ id, row: { ...r, [order]: i + 1 } }));
+  const same = want.length === existing.length && want.every((w, i) => String(w.id) === String(existing[i].id)
+    && Object.entries(w.row).every(([k, v]) => String(v) === String(existing[i][k])));
+  return same ? { remove: [], add: [] } : { remove: existing.map(e => e.id), add: want.map(w => w.row) };
+}
+if (typeof module !== 'undefined') module.exports = { replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };

@@ -1,6 +1,6 @@
 // node offline-core.test.js
 const assert = require('assert');
-const { countMovement, changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
+const { countMovement, mergeSales, changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
 
 // changedFields
 assert.deepStrictEqual(changedFields({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', c: null }), { b: 'y' }); // unchanged dropped
@@ -59,5 +59,16 @@ assert.strictEqual(countMovement({ ...c0, counted: 0.1, factor: 1 }, 0.0333, hhm
 assert.strictEqual(countMovement({ ...c0, counted: 5 }, 10000, hhmm, '2026-12-07T10:01:00Z').body.quantity, -5000); // a lower count removes stock
 assert.strictEqual(countMovement({ ...c0, why: 'shelf recount' }, 0, hhmm, '2026-12-07T14:05:00Z').body.notes, 'count: 12 kg · shelf recount · counted 10:00, synced 14:05');
 assert.strictEqual(countMovement({ ...c0, unit: '' }, 0, hhmm, '2026-12-07T10:01:00Z').body.notes, 'count: 12 '); // as the page always wrote it
+
+// two open copies of the app share the list of unsent sales
+const sale = (id, state, extra) => ({ id, state, ...extra });
+const ids = list => list.map(o => `${o.id}:${o.state}`);
+assert.deepStrictEqual(ids(mergeSales([sale('a', 'queued')], [sale('b', 'queued'), sale('a', 'queued')])), ['b:queued', 'a:queued']); // the other copy's sale is taken in
+assert.deepStrictEqual(ids(mergeSales([sale('a', 'queued'), sale('s', 'ok')], [])), ['s:ok']); // it sent or cancelled ours; saved ones stay on screen
+const mine = sale('a', 'sending');
+assert.strictEqual(mergeSales([mine], [sale('a', 'queued')], 'a')[0], mine); // what this copy is sending right now is left alone
+assert.deepStrictEqual(ids(mergeSales([mine], [], 'a')), ['a:sending']);
+assert.deepStrictEqual(mergeSales([mine], [], null), []); // the OTHER copy's "sending", since saved there, does not stick here
+assert.deepStrictEqual(ids(mergeSales([], [sale('a', 'sending')], null)), ['a:queued']); // and if that copy is closed mid-send, this one can still send it
 
 console.log('offline core ok');

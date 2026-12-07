@@ -15,6 +15,7 @@ function rig(handler, extra = {}) {
   return { ob, calls, checks };
 }
 const edit = (o = {}) => ({ kind: 'edit', method: 'PATCH', path: '/items/ingredients/3', body: { price: 5 }, tbl: 'ingredients', pk: 3, label: 'Edit ingredient', madeAt: '2026-12-07T10:00:00.000Z', ...o });
+const create = (o = {}) => ({ kind: 'create', method: 'POST', path: '/items/products', body: { name: 'x' }, tmp: newTmp(), pkField: 'id', label: 'New product', ...o });
 const left = async ob => (await ob.list()).map(e => [e.label, e.state]);
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -55,6 +56,50 @@ test('a server error (5xx) pauses like a network error', async () => {
   await ob.add(edit({ label: 'a' }));
   await ob.run();
   assert.deepStrictEqual(await left(ob), [['a', 'waiting']]);
+});
+
+test('a refused change (500) is set aside with its reason, and the rest still goes out', async () => {
+  const { ob, calls } = rig(req => { if (req.path.endsWith('/a')) throw http(500, 'still in use'); return {}; });
+  for (const n of ['a', 'b']) await ob.add(edit({ label: n, path: '/items/ingredients/' + n }));
+  await ob.run();
+  assert.deepStrictEqual(await left(ob), [['a', 'failed']]);
+  assert.strictEqual(calls.filter(c => c.method !== 'GET').length, 2);
+});
+
+test('a 500 while the database is down (every request fails) waits, nothing is set aside', async () => {
+  let down = true;
+  const { ob } = rig(() => { if (down) throw http(500, 'getaddrinfo ENOTFOUND postgres'); return {}; });
+  for (const n of ['a', 'b']) await ob.add(edit({ label: n, path: '/items/ingredients/' + n }));
+  await ob.run();
+  assert.deepStrictEqual(await left(ob), [['a', 'waiting'], ['b', 'waiting']]);
+  down = false;
+  await ob.run();
+  assert.deepStrictEqual(await ob.list(), []);
+});
+
+test('an outage while undoing a failed save does not forget what still has to be removed', async () => {
+  let down = false;
+  const { ob, calls } = rig(req => {
+    if (down) throw http(500, 'no database');
+    if (req.method === 'PATCH') throw http(400, 'bad value');
+    if (req.method === 'DELETE') { down = true; throw http(500, 'no database'); } // it goes down just here
+    return { id: 9 };
+  });
+  await ob.add(create({ group: 'g' }));
+  await ob.add(edit({ group: 'g' }));
+  await ob.run();
+  down = false;
+  const before = calls.length;
+  await ob.run().catch(() => {});
+  assert.ok(calls.slice(before).some(c => c.method === 'DELETE'), 'the delete is tried again');
+});
+
+test('a history check that breaks (500) waits instead of overwriting blindly', async () => {
+  const { ob, calls } = rig(() => ({}), { check: () => { throw http(500, 'boom'); } });
+  await ob.add(edit({ label: 'a' }));
+  await ob.run();
+  assert.deepStrictEqual(await left(ob), [['a', 'waiting']]);
+  assert.strictEqual(calls.length, 0);
 });
 
 test('a sign-out pauses the queue instead of failing the group', async () => {
@@ -139,6 +184,18 @@ test('a create sent straight from the screen is still removed when its group fai
   await ob.add({ kind: 'create', group: 'g', method: 'POST', path: '/items/product_lines', body: { product_id: 77 }, label: 'line' });
   await ob.run();
   assert.ok(calls.some(c => c.method === 'DELETE' && c.path === '/items/products/77'));
+});
+
+test('a create sent straight from the screen stays when the rest of its save goes through later', async () => {
+  let offline = true;
+  const { ob, calls } = rig(() => { if (offline) throw net(); return { id: 5 }; });
+  await ob.noteCreated('g', '/items/products/77'); // saved, then the connection dropped
+  await ob.add({ kind: 'create', group: 'g', method: 'POST', path: '/items/skus', body: { product_id: 77 }, label: 'sku' });
+  await ob.run(); // still no connection
+  offline = false;
+  await ob.run();
+  assert.deepStrictEqual(calls.filter(c => c.method === 'DELETE'), []);
+  assert.deepStrictEqual(await ob.list(), []);
 });
 
 test('stale fields are dropped and noted', async () => {

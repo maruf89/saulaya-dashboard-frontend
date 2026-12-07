@@ -1,15 +1,15 @@
-# Nginx for https://sales.saulaya.com: the dashboard files, and /api/ passed on to the API container.
-# Your server block for sales.saulaya.com (with its ssl lines) already exists: keep those lines, and
+# Nginx for https://app.saulaya.com: the dashboard files, and /api/ passed on to the API container.
+# Your server block for app.saulaya.com (with its ssl lines) already exists: keep those lines, and
 # merge in the parts below. Nothing here touches other sites.
 #
 # 1. In the http {} context (e.g. /etc/nginx/conf.d/saulaya-limits.conf), once:
 limit_req_zone $binary_remote_addr zone=saulaya_login:10m rate=10r/m;
 
-# 2. Inside the server { ... } block for sales.saulaya.com:
+# 2. Inside the server { ... } block for app.saulaya.com:
 server {
-  # (your existing listen 443 ssl; server_name sales.saulaya.com; ssl_certificate ... lines stay as they are)
+  # (your existing listen 443 ssl; server_name app.saulaya.com; ssl_certificate ... lines stay as they are)
 
-  root /var/www/sales.saulaya.com;          # the contents of the dashboard/ folder (not deploy/)
+  root /var/www/app.saulaya.com;          # the contents of the dashboard/ folder (not deploy/)
   index index.html;
 
   add_header X-Content-Type-Options nosniff always;
@@ -17,8 +17,8 @@ server {
   add_header Referrer-Policy same-origin always;
   add_header Strict-Transport-Security "max-age=31536000" always;
   # If the API ever moves to its own address, add it to connect-src.
-  # frame-src: plugin screens (Label Layout) run on their own origin, https://labels.sales.saulaya.com, served by its own server block; see backend/docs/PLUGINS.md.
-  add_header Content-Security-Policy "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://labels.sales.saulaya.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+  # frame-src: plugin screens (Label Layout) run on their own origin, https://labels.app.saulaya.com, served by its own server block; see backend/docs/PLUGINS.md.
+  add_header Content-Security-Policy "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://labels.app.saulaya.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
 
   # The app is installable and works offline (manifest.webmanifest, sw.js). Both are served from this same folder and must stay no-cache.
   # Older nginx versions do not know the .webmanifest type; this gives it the right one:
@@ -31,7 +31,7 @@ server {
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy same-origin always;
     add_header Strict-Transport-Security "max-age=31536000" always;
-    add_header Content-Security-Policy "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://labels.sales.saulaya.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://labels.app.saulaya.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
     try_files $uri $uri/ =404;
   }
 
@@ -52,20 +52,24 @@ server {
   }
 
   # Slow down password guessing: 10 login attempts a minute per address, a burst of 5.
-  location = /api/auth/login {
+  # ~* ignores case, as the API does: /api/Auth/Login/ is the same door
+  location ~* ^/api/auth/login/*$ {
     limit_req zone=saulaya_login burst=5 nodelay;
-    proxy_pass http://127.0.0.1:8055/auth/login;
+    rewrite ^ /auth/login break;
+    proxy_pass http://127.0.0.1:8055;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
   }
 
-  # Label Layout (optional): NOT in this server block. Give it its own server block for labels.sales.saulaya.com that proxies
-  # the plugin's public port 8090 (see label-layout/deploy/nginx.plugin.conf.example and docs/PLUGIN.md), with PUBLIC_URL=https://labels.sales.saulaya.com/
-  # and EMBED_ORIGINS=https://sales.saulaya.com in its .env. The CSP frame-src above already lists that origin. Never proxy its private port 8091.
+  # Label Layout (optional): NOT in this server block. Give it its own server block for labels.app.saulaya.com that proxies
+  # the plugin's public port 8090 (see label-layout/deploy/nginx.plugin.conf.example and docs/PLUGIN.md), with PUBLIC_URL=https://labels.app.saulaya.com/
+  # and EMBED_ORIGINS=https://app.saulaya.com in its .env. The CSP frame-src above already lists that origin. Never proxy its private port 8091.
 
   # Directus' own admin screen is not exposed. When you need it: ssh -L 8055:127.0.0.1:8055 you@server,
   # then open http://localhost:8055/admin.
-  location ^~ /api/admin { return 404; }
+  location ~* ^/api/admin { return 404; }
+  # GraphQL has its own login, which would skip the limit above; nothing here uses it.
+  location ~* ^/api/graphql { return 404; }
 }

@@ -273,6 +273,9 @@ const TABLES = {
       { table: 'product_translations', fk: 'product_id', title: 'Translations', tabs: 'lang', langs: ['en', 'fr', 'lt'],
         fields: [f('name'), f('tagline', 'text', { hint: 'one line under the name on the website' }), f('tags', 'text', { hint: 'small labels, separated by commas' }), f('short_description', 'area'), f('full_description', 'area'), f('usage', 'area'),
           f('benefits', 'area'), f('storage', 'area'), f('seo_title'), f('seo_description', 'area'), f('slug', 'text', { l: 'web address', hint: 'empty = made from the name' })] },
+      // what the website prints under Ingredients; separate from the recipe, so it can differ from it
+      { table: 'product_label_ingredients', fk: 'product_id', title: 'Label ingredients (shown on the website)', order: 'position', sort: 'position', add: '+ Add Ingredient',
+        fields: [ingRef('ingredient_id', 'ingredient')], tool: (kid, box, recipe) => copyFromRecipe(kid, box, recipe) },
     ],
   },
   // ingredients and supplies are two screens over one table, told apart by kind
@@ -322,7 +325,7 @@ const TABLES = {
 // Settings list, plus the button that recalculates batch materials after a recipe is corrected
 async function settingsPage() {
   const rebuild = async () => {
-    if (!confirm('Recalculate what every batch used from the current recipes? Purchases and stock counts are not changed.')) return;
+    if (!confirm('Recalculate what every batch made from a recipe used, from the current recipes? Purchases and stock counts are not changed.')) return;
     try { const r = await api('/saulaya/rebuild-batches', { method: 'POST', body: {} });
       note(`Recalculated ${r.rebuilt} batches${r.kept ? `; ${r.kept} kept as they were (incomplete recipe)` : ''}${r.planned ? `; ${r.planned} made from a plan left as planned` : ''}`); }
     catch (e) { note(e.message, true); }
@@ -337,7 +340,7 @@ async function settingsPage() {
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save')));
   return [await listPage(TABLES.settings, 'settings'), refForm,
     h('div', { class: 'card' }, h('h3', {}, 'Recalculate batch materials'),
-      h('p', { class: 'muted' }, 'Sets what every batch used (ingredients, jars, labels, lids) from the recipes as they are now. Use it after correcting a recipe, instead of asking for a database change. Batches marked as made from a plan keep what the plan said. Purchases and stock counts are not changed.'),
+      h('p', { class: 'muted' }, 'Sets what every batch made from a recipe used (ingredients, jars, labels, lids) from the recipes as they are now. Added stock is left alone. Use it after correcting a recipe, instead of asking for a database change. Batches marked as made from a plan keep what the plan said. Purchases and stock counts are not changed.'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: rebuild }, 'Recalculate from batches')))];
 }
 const NAV = [
@@ -572,6 +575,16 @@ async function listPage(cfg, table_) {
 const inPeriod = (d, from, to) => (!from && !to) || (!!d && (!from || d >= from) && (!to || d <= to));
 const sumTotals = list => Math.round(list.reduce((a, r) => a + (Number(r.total) || 0), 0) * 100) / 100;
 
+function copyFromRecipe(kid, box, recipe) {
+  return h('button', { type: 'button', onclick: () => {
+    const ids = labelOrder(recipe.lines());
+    if (!ids.length) return note('The recipe has no ingredients yet', true);
+    if (box.children.length && !confirm('Replace this list with the recipe’s ingredients?')) return;
+    box.replaceChildren(...ids.map(id => kidRow(kid, { ingredient_id: id })));
+    box.dispatchEvent(new Event('input', { bubbles: true })); // marks the form as changed
+  } }, 'Copy from recipe');
+}
+
 // The product's ingredient recipe: read-only until "Edit recipe", saved with the page's Save button.
 const RECIPE_KID = { table: 'product_recipe_lines', fk: 'product_id', link: 'ingredients', calc: true,
   fields: [ingRef('ingredient_id', 'ingredient'), f('amount', 'n', { l: 'reference amount', hint: 'any batch size' }), f('drops', 'n', { l: 'drops (20 = 1 ml)', hint: 'ml only' })] };
@@ -628,6 +641,7 @@ async function productRecipe(id, isNew) {
     el: h('div', {}, h('div', { class: 'bar recipehead' }, h('h3', {}, 'Recipe'), h('span', { class: 'sp' }), edit), view_, editor,
       isNew ? '' : h('div', { class: 'chips' }, h('span', { class: 'muted' }, 'Batches by SKU'), skus.map(s => h('a', { class: 'chip',
         href: have.has(s.sku) ? `#/recipes/${encodeURIComponent(s.sku)}` : `#/recipes/new?sku=${encodeURIComponent(s.sku)}` }, s.sku + (have.has(s.sku) ? ' ↗' : ' · add'))))),
+    lines: () => [...box.children].map(r => ({ ingredient_id: r._els[0].value, amount: r._els[1].value })),
     async save(pk) {
       if (editor.hidden) return;
       await api(`/items/products/${encodeURIComponent(pk)}`, { method: 'PATCH', body: { waste_pct: Number(waste.value) } });
@@ -881,11 +895,16 @@ const rowData = (kid, d, pos) => ({ ...Object.fromEntries(d._fields.map((fl, i) 
 
 async function syncKids(kid, pk, box, existing) {
   const rows = [...box.children].filter(d => d._els);
+  if (kid.order) { // existing is sorted by position
+    const { remove, add } = replaceList(rows.map((d, i) => ({ id: d.dataset.id, ...rowData(kid, d, i) })), existing, kid.fields[0].k, kid.order);
+    for (const id of remove) await api(`/items/${kid.table}/${id}`, { method: 'DELETE' });
+    if (remove.length) existing.length = 0; // they are gone: if the create below fails, Save again recreates the list
+    if (add.length) await api(`/items/${kid.table}`, { method: 'POST', body: add.map(r => ({ ...r, [kid.fk]: pk })) });
+    return;
+  }
   const keep = new Set(rows.map(d => d.dataset.id).filter(Boolean));
   for (const e of existing) if (!keep.has(String(e.id))) await api(`/items/${kid.table}/${e.id}`, { method: 'DELETE' });
   const old = rows.filter(d => d.dataset.id);
-  // positions are unique per product, so park the rows out of the way first: swapping 1 and 2 would collide
-  if (kid.order) for (const d of old) await api(`/items/${kid.table}/${d.dataset.id}`, { method: 'PATCH', body: { [kid.order]: -Number(d.dataset.id) } });
   if (!kid.appendOnly) for (const d of old) await api(`/items/${kid.table}/${d.dataset.id}`, { method: 'PATCH', body: rowData(kid, d, rows.indexOf(d)) });
   // a language with nothing typed in is not saved as an empty translation
   const fresh = rows.filter(d => !d.dataset.id && (!kid.tabs || d._els.some(e => e.value.trim())) && (kid.need == null || d._els[kid.need].value.trim())).map(d => ({ ...rowData(kid, d, rows.indexOf(d)), [kid.fk]: pk }));
@@ -927,7 +946,7 @@ async function recordPage(cfg, table_, id) {
     const box = h('div', {}, existing[i].map(r => kidRow(kid, r)));
     if (kid.order) new Sortable(box, { handle: '.grip', animation: 150 });
     return h('div', { class: 'kids' }, h('div', {}, box, kid.appendOnly ? h('p', { class: 'muted' }, kid.appendOnly) : ''),
-      h('button', { type: 'button', onclick: () => box.append(kidRow(kid)) }, kid.add || '+ Add line'));
+      h('button', { type: 'button', onclick: () => box.append(kidRow(kid)) }, kid.add || '+ Add line'), kid.tool?.(kid, box, { lines: () => recipe.lines() }) || '');
   });
   const heads = kids.map(kid => h('h3', {}, kid.title));
   const boxOf = i => boxes[i].firstChild.firstChild;

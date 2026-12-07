@@ -118,6 +118,7 @@ p.warn, .calc.warn { color: var(--accent); }
 .kidrow.line .open { padding: 8px 0; }
 .kids > div > div:empty::after { content: 'No lines yet.'; color: var(--muted); }
 .kids > button { margin-top: 10px; }
+.kids > button + button { margin-left: 8px; }
 
 /* product ingredients */
 tr.ing td { padding: 7px 12px; }

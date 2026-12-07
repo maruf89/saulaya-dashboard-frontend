@@ -14,7 +14,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `offline-core.js`, `outbox.js`, `offline.js`, `offline-ui.js` | Working offline: helpers, the queue of changes made offline, the data cache and the writes (`offline.js`), the status bar and sync list (`offline-ui.js`). `node offline-core.test.js`, `node outbox.test.js`, `node offline.test.js` check them |
 | `sw.js`, `manifest.webmanifest`, `icons/` | The installable app: the worker keeps the page files for offline, the manifest and icons make it installable. The icons are the emblem from `website/assets/logo.svg` (without the wordmark) in white on the app's gold; to change them, re-render the three PNGs (192, 512 and the 180 `apple-touch-icon`) |
 | `style.css`, `sortable.min.js` | Look, and drag-to-reorder |
-| `deploy/` | nginx: `sales.saulaya.com.conf.example` for the server, `dev-nginx.conf` for the local preview |
+| `deploy/` | nginx: `app.saulaya.com.conf.example` for the server, `dev-nginx.conf` for the local preview |
 
 ## What each role sees
 
@@ -35,17 +35,17 @@ Pages, posts, menus and the site's look, for admins and editors (`website.js`). 
 
 `cd ../backend && docker compose --profile dev up -d`, then http://localhost:8080. Edit the files and refresh; there is nothing to rebuild.
 
-## Putting it on sales.saulaya.com
+## Putting it on app.saulaya.com
 
 1. Copy the files of this folder to the server, **without hidden folders (`.git` and the like), `deploy/` and this README**, into the folder nginx serves for the site:
-   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude assets --exclude README.md --exclude '*.test.js' ./ you@server:/var/www/sales.saulaya.com/`
-2. Merge the parts of `deploy/sales.saulaya.com.conf.example` into the existing `sales.saulaya.com` server block (your ssl lines stay). It serves the files, passes `/api/` to the API container on `127.0.0.1:8055`, rate-limits the login, blocks Directus' own admin screen and sets security headers.
+   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude assets --exclude README.md --exclude '*.test.js' ./ you@server:/var/www/app.saulaya.com/`
+2. Merge the parts of `deploy/app.saulaya.com.conf.example` into the existing `app.saulaya.com` server block (your ssl lines stay). It serves the files, passes `/api/` to the API container on `127.0.0.1:8055`, rate-limits the login, blocks Directus' own admin screen and sets security headers.
 3. `sudo nginx -t && sudo systemctl reload nginx`.
-4. Open https://sales.saulaya.com and log in.
+4. Open https://app.saulaya.com and log in.
 
 Updating later is step 1 again. If the nginx example changed, compare it with the file in `/etc/nginx`: the offline app needs its `manifest.webmanifest` location and the `\.test\.js` block rule. The files are not fingerprinted; the nginx example sends `Cache-Control: no-cache` so browsers pick up changes straight away.
 
-**Separate API address instead:** set `api` in `config.js` to e.g. `https://api.saulaya.com`, give that address its own nginx block and certificate, and in the API's `.env` set `CORS_ENABLED=true` and `CORS_ORIGIN=https://sales.saulaya.com`, and add the API address to `connect-src` in the nginx CSP. The same-address setup is simpler and needs no CORS.
+**Separate API address instead:** set `api` in `config.js` to e.g. `https://api.saulaya.com`, give that address its own nginx block and certificate, and in the API's `.env` set `CORS_ENABLED=true` and `CORS_ORIGIN=https://app.saulaya.com`, and add the API address to `connect-src` in the nginx CSP. The same-address setup is simpler and needs no CORS.
 
 ## Notes
 

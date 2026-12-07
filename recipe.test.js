@@ -99,3 +99,21 @@ assert.deepStrictEqual(salesOf([line('S-1', '2026-12-01', 2, 0.1), line('S-2', '
   { sale_id: 'S-1', date: '2026-12-01', channel: 'Market', items: 3, total: 0.3 }]);
 assert.deepStrictEqual(salesOf([]), []);
 console.log('sales list ok');
+
+// ---------- label ingredient list ----------
+const { labelOrder } = require('./recipe.js');
+assert.deepStrictEqual(labelOrder([{ ingredient_id: '3', amount: '35' }, { ingredient_id: 1, amount: 1000 }, { ingredient_id: '', amount: 9 }, { ingredient_id: 2, amount: 200 }]), [1, 2, 3]); // largest first, blank rows skipped
+assert.deepStrictEqual(labelOrder([{ ingredient_id: 5, amount: 10 }, { ingredient_id: 6, amount: 30 }, { ingredient_id: 5, amount: 25 }]), [5, 6]); // listed once, amounts added up
+assert.deepStrictEqual(labelOrder([]), []);
+console.log('label order ok');
+
+// ordered lists are replaced whole, never renumbered in place: offline sync drops a second write to the same field
+const { replaceList } = require('./recipe.js');
+const had = [{ id: 101, ingredient_id: 1, position: 1 }, { id: 102, ingredient_id: 2, position: 2 }];
+const page = list => replaceList(list, had, 'ingredient_id', 'position');
+assert.deepStrictEqual(page([{ id: '101', ingredient_id: 1 }, { id: '102', ingredient_id: 2 }]), { remove: [], add: [] }); // untouched: no writes
+assert.deepStrictEqual(page([{ id: '101', ingredient_id: 1 }, { id: '102', ingredient_id: 2 }, { id: '', ingredient_id: null }]), { remove: [], add: [] }); // an empty new line is ignored
+assert.deepStrictEqual(page([{ id: '102', ingredient_id: 2 }, { id: '101', ingredient_id: 1 }]), { remove: [101, 102], add: [{ ingredient_id: 2, position: 1 }, { ingredient_id: 1, position: 2 }] });
+assert.deepStrictEqual(page([]), { remove: [101, 102], add: [] });
+assert.throws(() => page([{ id: '101', ingredient_id: null }]), /no ingredient/); // refused before anything is deleted
+console.log('ordered list ok');
