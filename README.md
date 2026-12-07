@@ -11,6 +11,8 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `users.js` | The **Users** page |
 | `plans.js` | **Plan batch** (button on Stock) and the **Plans** page |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
+| `offline-core.js`, `outbox.js`, `offline.js`, `offline-ui.js` | Working offline: helpers, the queue of changes made offline, the data cache and the writes (`offline.js`), the status bar and sync list (`offline-ui.js`). `node offline-core.test.js`, `node outbox.test.js`, `node offline.test.js` check them |
+| `sw.js`, `manifest.webmanifest`, `icons/` | The installable app: the worker keeps the page files for offline, the manifest and icons make it installable. The icons are plain placeholders: replace the three PNGs (192, 512 and the 180 `apple-touch-icon`) with a real one |
 | `style.css`, `sortable.min.js` | Look, and drag-to-reorder |
 | `deploy/` | nginx: `sales.saulaya.com.conf.example` for the server, `dev-nginx.conf` for the local preview |
 
@@ -36,12 +38,12 @@ Pages, posts, menus and the site's look, for admins and editors (`website.js`). 
 ## Putting it on sales.saulaya.com
 
 1. Copy the files of this folder to the server, **without hidden folders (`.git` and the like), `deploy/` and this README**, into the folder nginx serves for the site:
-   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude assets --exclude README.md --exclude recipe.test.js ./ you@server:/var/www/sales.saulaya.com/`
+   `rsync -av --exclude '.*' --exclude graft --exclude deploy --exclude assets --exclude README.md --exclude '*.test.js' ./ you@server:/var/www/sales.saulaya.com/`
 2. Merge the parts of `deploy/sales.saulaya.com.conf.example` into the existing `sales.saulaya.com` server block (your ssl lines stay). It serves the files, passes `/api/` to the API container on `127.0.0.1:8055`, rate-limits the login, blocks Directus' own admin screen and sets security headers.
 3. `sudo nginx -t && sudo systemctl reload nginx`.
 4. Open https://sales.saulaya.com and log in.
 
-Updating later is step 1 again. The files are not fingerprinted; the nginx example sends `Cache-Control: no-cache` so browsers pick up changes straight away.
+Updating later is step 1 again. If the nginx example changed, compare it with the file in `/etc/nginx`: the offline app needs its `manifest.webmanifest` location and the `\.test\.js` block rule. The files are not fingerprinted; the nginx example sends `Cache-Control: no-cache` so browsers pick up changes straight away.
 
 **Separate API address instead:** set `api` in `config.js` to e.g. `https://api.saulaya.com`, give that address its own nginx block and certificate, and in the API's `.env` set `CORS_ENABLED=true` and `CORS_ORIGIN=https://sales.saulaya.com`, and add the API address to `connect-src` in the nginx CSP. The same-address setup is simpler and needs no CORS.
 
@@ -53,3 +55,13 @@ Updating later is step 1 again. The files are not fingerprinted; the nginx examp
 - **Batch ref:** one pattern under **Settings**, offered at **Mark as made** and used on labels.
 - **Pending:** a purchase is pending until **Received** is ticked (its cost and prices count at once, its stock only then). A sale ticked as an order stays pending until **Mark done** (stock held at once; it counts in sales figures from the day it is marked done).
 - Sales are made and changed only in **Sell**; **Sales** lists them and opens each read-only, with Edit in Sell and Delete. Sell has two screens: **Sale** (product types, product, size, units, price, then the cart) and **Today** (your sales today, plus your sales of the last 24 hours with Edit and Delete). **Add to cart** and **Quick sell** stay at the bottom of the screen (after adding, the item is deselected and one **Sell** button takes their place); with something in the cart, Quick sell sells the cart together with the picked item, using the cart's discount, date, channel and notes. A clerk can change or delete those; editors and admins can change any.
+
+## Installing on a phone, and working offline
+
+The dashboard is an installable web app: no app store, no registration. **Android (Chrome):** open the site, menu, "Install app". **iPhone (Safari):** open the site, Share, "Add to Home Screen". It then opens full screen with its own icon.
+
+- **Opened before, or fetched after login:** every list, the stock, Sell's products and the views are saved on the phone when you log in; a record page (a recipe, an ingredient) is saved once you have opened it. A grey bar at the top says "Offline" and how old the data on screen is.
+- **Changes made offline** (editing, adding or deleting a record, a stock count, a sale in Sell) wait on the phone and are sent by themselves when the connection is back. The bar counts them; tap it for the list. **Newest wins by the time the change was made:** if someone changed the same field after you did, their value stays and the list says so (and History › Revert can put either back). A stock count is added as a difference against the stock when it syncs, and its note says when it was counted.
+- **Not offline:** picture uploads, the website screens, new plans, Make a batch and "Mark as made", users, Label Layout, Report, and the Sell page's edit/delete/mark-done on an old sale. They say "Needs a connection".
+- **Logging out** with changes waiting asks first; they stay on the phone, under that login, and are sent after the next login.
+- The cache is removed on logout, and never shared between logins on the same phone.
