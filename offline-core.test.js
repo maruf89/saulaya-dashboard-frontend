@@ -1,0 +1,35 @@
+// node offline-core.test.js
+const assert = require('assert');
+const { changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp } = require('./offline-core.js');
+
+// changedFields
+assert.deepStrictEqual(changedFields({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', c: null }), { b: 'y' }); // unchanged dropped
+assert.deepStrictEqual(changedFields({ price: 5 }, { price: '5' }), {}); // "5" equals 5
+assert.deepStrictEqual(changedFields({ price: 5 }, { price: '5.5' }), { price: '5.5' });
+assert.deepStrictEqual(changedFields({ note: null }, { note: '' }), {}); // empty box equals nothing
+assert.deepStrictEqual(changedFields(null, { a: 1, b: 2 }), { a: 1, b: 2 }); // no cached copy: send everything
+assert.deepStrictEqual(changedFields({ a: 1 }, { a: 1, extra: 'new' }), { extra: 'new' }); // a field the copy never had
+
+// blockedReason
+for (const [m, p] of [['POST', '/files'], ['POST', '/saulaya/plans/12/make'], ['POST', '/saulaya/plans/12/complete'], ['POST', '/saulaya/users'],
+  ['PATCH', '/saulaya/users/abc'], ['POST', '/saulaya/site/publish'], ['POST', '/saulaya/site/preview'], ['PUT', '/saulaya/plugins/label-layout/settings'],
+  ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
+for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['POST', '/saulaya/sell/order'], ['PUT', '/saulaya/plans/12'],
+  ['GET', '/files/abc'], ['GET', '/saulaya/users']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
+
+// server clock
+const dev = Date.parse('2026-12-07T10:00:00Z');
+assert.strictEqual(serverOffset('Mon, 07 Dec 2026 10:05:00 GMT', dev), 5 * 60 * 1000); // server is 5 minutes ahead
+assert.strictEqual(serverOffset('nonsense', dev), 0);
+assert.strictEqual(madeAt(5 * 60 * 1000, dev), '2026-12-07T10:05:00.000Z');
+assert.ok(madeAt(0, dev).endsWith('Z'));
+assert.strictEqual(madeAt(0, dev), new Date(dev).toISOString()); // never online: the phone's own clock
+
+// placeholders
+const a = newTmp(), b = newTmp();
+assert.ok(isTmp(a) && a !== b && !isTmp('tmp-short') && !isTmp(5));
+const swapped = swapTmp({ path: `/items/products/${a}`, rows: [{ product_id: a, other: b, n: 3 }], deep: { id: a }, keep: 'x', num: 7, nil: null }, { [a]: '42' });
+assert.deepStrictEqual(swapped, { path: '/items/products/42', rows: [{ product_id: '42', other: b, n: 3 }], deep: { id: '42' }, keep: 'x', num: 7, nil: null });
+assert.strictEqual(swapTmp(`/x/${a}/y`, { [a]: '9' }), '/x/9/y');
+
+console.log('offline core ok');

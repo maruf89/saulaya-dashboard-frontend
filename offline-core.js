@@ -1,0 +1,41 @@
+'use strict';
+// Offline helpers with no browser parts, so `node offline-core.test.js` can check them. Used by outbox.js and offline.js.
+
+// The fields of `body` that differ from `base` (the last copy of the record the phone saw). No copy: everything.
+const blank = v => v == null || v === '';
+const sameValue = (a, b) => {
+  if (blank(a) || blank(b)) return blank(a) && blank(b);
+  if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b);
+  return String(a) === String(b) || (a !== '' && b !== '' && !isNaN(a) && !isNaN(b) && +a === +b);
+};
+function changedFields(base, body) {
+  if (!base) return { ...body };
+  return Object.fromEntries(Object.entries(body).filter(([k, v]) => !(k in base) || !sameValue(base[k], v)));
+}
+
+// Writes that need the server (files, publishing, users, plugins, using up stock, reports, login): never queued.
+const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\/(publish|preview)/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
+  /^\/saulaya\/rebuild-batches/, /^\/saulaya\/plans\/[^/]+\/(make|complete)/, /^\/saulaya\/sell\/report/];
+const blockedReason = (method, path) => (String(method).toUpperCase() !== 'GET' && BLOCKED.some(re => re.test(path)) ? 'Needs a connection' : null);
+
+// The phone's clock can be wrong: keep the gap to the server's clock (from the Date header) and add it to the device time.
+const serverOffset = (dateHeader, deviceNow) => { const t = Date.parse(dateHeader); return isNaN(t) ? 0 : t - deviceNow; };
+const madeAt = (offset, deviceNow = Date.now()) => new Date(deviceNow + offset).toISOString();
+
+// Placeholder ids for records made offline: 'tmp-' + 32 hex, swapped for the real id once the server has made the record.
+const TMP = /tmp-[0-9a-f]{32}/g;
+const hex32 = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID().replace(/-/g, '') : Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(''));
+const newTmp = () => 'tmp-' + hex32();
+const isTmp = s => typeof s === 'string' && /^tmp-[0-9a-f]{32}$/.test(s);
+function swapTmp(value, ids) {
+  if (typeof value === 'string') {
+    if (isTmp(value) && value in ids) return ids[value]; // the whole value: keep the id's own type
+    return value.replace(TMP, m => (m in ids ? String(ids[m]) : m));
+  }
+  if (Array.isArray(value)) return value.map(v => swapTmp(v, ids));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swapTmp(v, ids)]));
+  return value;
+}
+const hasTmp = value => JSON.stringify(value ?? null).match(TMP) || [];
+
+if (typeof module !== 'undefined') module.exports = { changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp };
