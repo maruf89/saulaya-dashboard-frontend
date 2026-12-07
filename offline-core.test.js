@@ -1,6 +1,6 @@
 // node offline-core.test.js
 const assert = require('assert');
-const { changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp } = require('./offline-core.js');
+const { changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
 
 // changedFields
 assert.deepStrictEqual(changedFields({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', c: null }), { b: 'y' }); // unchanged dropped
@@ -13,9 +13,10 @@ assert.deepStrictEqual(changedFields({ a: 1 }, { a: 1, extra: 'new' }), { extra:
 // blockedReason
 for (const [m, p] of [['POST', '/files'], ['POST', '/saulaya/plans/12/make'], ['POST', '/saulaya/plans/12/complete'], ['POST', '/saulaya/users'],
   ['PATCH', '/saulaya/users/abc'], ['POST', '/saulaya/site/publish'], ['POST', '/saulaya/site/preview'], ['PUT', '/saulaya/plugins/label-layout/settings'],
-  ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
-for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['POST', '/saulaya/sell/order'], ['PUT', '/saulaya/plans/12'],
-  ['GET', '/files/abc'], ['GET', '/saulaya/users']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
+  ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login'],
+  ['POST', '/saulaya/sell/delete-order'], ['POST', '/saulaya/sell/done-order'], ['POST', '/saulaya/sell/edit-order'], ['POST', '/saulaya/sell/order']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
+for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['PUT', '/saulaya/plans/12'],
+  ['GET', '/files/abc'], ['GET', '/saulaya/users'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
 
 // server clock
 const dev = Date.parse('2026-12-07T10:00:00Z');
@@ -31,5 +32,20 @@ assert.ok(isTmp(a) && a !== b && !isTmp('tmp-short') && !isTmp(5));
 const swapped = swapTmp({ path: `/items/products/${a}`, rows: [{ product_id: a, other: b, n: 3 }], deep: { id: a }, keep: 'x', num: 7, nil: null }, { [a]: '42' });
 assert.deepStrictEqual(swapped, { path: '/items/products/42', rows: [{ product_id: '42', other: b, n: 3 }], deep: { id: '42' }, keep: 'x', num: 7, nil: null });
 assert.strictEqual(swapTmp(`/x/${a}/y`, { [a]: '9' }), '/x/9/y');
+
+// which request is which
+assert.deepStrictEqual(parseItemPath('/items/ingredients/3?fields=a,b'), { tbl: 'ingredients', pk: '3' });
+assert.deepStrictEqual(parseItemPath('/items/skus/HNY%2F1'), { tbl: 'skus', pk: 'HNY/1' });
+assert.deepStrictEqual(parseItemPath('/items/products?limit=1'), { tbl: 'products', pk: null });
+assert.strictEqual(parseItemPath('/saulaya/plans/12'), null);
+assert.strictEqual(writeKind('POST', '/items/products'), 'create');
+assert.strictEqual(writeKind('PATCH', '/items/products/4'), 'edit');
+assert.strictEqual(writeKind('PUT', '/saulaya/plans/12'), 'edit');
+assert.strictEqual(writeKind('POST', '/saulaya/plans/12/notes'), 'edit'); // a custom POST changes something, it does not make a keyed record
+assert.strictEqual(writeKind('DELETE', '/items/products/4'), 'delete');
+assert.strictEqual(wantsKey('POST', '/items/products'), true); // the server remembers these keys
+assert.strictEqual(wantsKey('POST', '/items/products/4'), false);
+assert.strictEqual(wantsKey('PATCH', '/items/products/4'), false);
+assert.strictEqual(wantsKey('POST', '/saulaya/sell/order'), false); // Sell has its own request_id
 
 console.log('offline core ok');

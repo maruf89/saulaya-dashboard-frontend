@@ -46,6 +46,14 @@ test('a server error (5xx) pauses like a network error', async () => {
   assert.deepStrictEqual(await left(ob), [['a', 'waiting']]);
 });
 
+test('a sign-out pauses the queue instead of failing the group', async () => {
+  const { ob } = rig(() => { throw Object.assign(new Error('Signed out, please log in again'), { auth: true }); });
+  await ob.add(edit({ label: 'a' }));
+  await ob.add(edit({ label: 'b' }));
+  await ob.run();
+  assert.deepStrictEqual(await left(ob), [['a', 'waiting'], ['b', 'waiting']]); // nothing lost, nothing marked failed
+});
+
 test('a create placeholder is swapped in the next request', async () => {
   const T = newTmp();
   const { ob, calls } = rig(req => (req.method === 'POST' && req.path === '/items/products' ? { id: 42 } : {}));

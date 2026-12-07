@@ -15,7 +15,8 @@ function changedFields(base, body) {
 
 // Writes that need the server (files, publishing, users, plugins, using up stock, reports, login): never queued.
 const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\/(publish|preview)/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
-  /^\/saulaya\/rebuild-batches/, /^\/saulaya\/plans\/[^/]+\/(make|complete)/, /^\/saulaya\/sell\/report/];
+  /^\/saulaya\/rebuild-batches/, /^\/saulaya\/plans\/[^/]+\/(make|complete)/, /^\/saulaya\/sell\/report/,
+  /^\/saulaya\/sell\/(order|edit-order|done-order|delete-order)$/]; // orders have their own queue in Sell (it passes noQueue); stock add and adjust queue like any save
 const blockedReason = (method, path) => (String(method).toUpperCase() !== 'GET' && BLOCKED.some(re => re.test(path)) ? 'Needs a connection' : null);
 
 // The phone's clock can be wrong: keep the gap to the server's clock (from the Date header) and add it to the device time.
@@ -38,4 +39,13 @@ function swapTmp(value, ids) {
 }
 const hasTmp = value => JSON.stringify(value ?? null).match(TMP) || [];
 
-if (typeof module !== 'undefined') module.exports = { changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp };
+// Which request is which. An item path is /items/<table> or /items/<table>/<key>, with an optional ?query.
+function parseItemPath(path) {
+  const m = /^\/items\/([a-z][a-z0-9_]*)(?:\/([^/?]+))?(?:\?.*)?$/.exec(path);
+  return m ? { tbl: m[1], pk: m[2] ? decodeURIComponent(m[2]) : null } : null;
+}
+// 'create' only for a new record in a table; a custom POST (a note, a plan action) is an edit with no record of its own
+const writeKind = (method, path) => (method === 'DELETE' ? 'delete' : method === 'POST' && parseItemPath(path)?.pk === null ? 'create' : 'edit');
+const wantsKey = (method, path) => method === 'POST' && parseItemPath(path)?.pk === null; // the server's repeat check covers these (Sell has its own request_id)
+
+if (typeof module !== 'undefined') module.exports = { changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp, parseItemPath, writeKind, wantsKey };

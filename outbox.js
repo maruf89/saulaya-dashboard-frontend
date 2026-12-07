@@ -7,7 +7,7 @@
 (function (core) {
   const { swapTmp, hasTmp, newTmp } = core;
   const uid = () => 'ob-' + newTmp().slice(4);
-  const retryable = e => e instanceof TypeError || (e && e.status >= 500); // no connection, or the server is down: try again later
+  const retryable = e => e instanceof TypeError || (e && (e.status >= 500 || e.auth)); // no connection, the server is down, or the login ran out: try again later
   const LIVE = ['waiting', 'sending', 'failed', 'blocked'];
 
   // store: { all(), put(entry), del(id) }
