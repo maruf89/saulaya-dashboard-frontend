@@ -42,7 +42,13 @@ const Offline = (() => {
   const isOffline = () => (typeof navigator !== 'undefined' && navigator.onLine === false) || netDown;
 
   const outStore = { all: async () => (await kv.all('outbox')).filter(e => e.user === user), put: e => kv.put('outbox', { ...e, user }), del: id => kv.del('outbox', id) };
-  const sendOut = req => send(req.path, { method: req.method, body: req.body, headers: req.key && wantsKey(req.method, req.path) ? { 'Idempotency-Key': req.key } : undefined });
+  async function sendOut(req) {
+    let body = req.body;
+    if (req.method === 'PUT' && /^\/saulaya\/plans\/[^/]+$/.test(req.path) && body && 'version' in body) { // a plan edited offline wins: it is sent against the version the server has now
+      body = { ...body, version: (await send(req.path, { method: 'GET' })).version };
+    }
+    return send(req.path, { method: req.method, body, headers: req.key && wantsKey(req.method, req.path) ? { 'Idempotency-Key': req.key } : undefined });
+  }
   const check = q => send('/saulaya/changed-since', { method: 'POST', body: q });
 
   function init(o = {}) {
@@ -152,7 +158,7 @@ const Offline = (() => {
   }
 
   return {
-    init, kinds, cachePut, cachedGet, write, group: inGroup, sync, wipe, prefetch, probe, pageDone: notify,
+    init, kinds, now: () => madeAt(offset), cachePut, cachedGet, write, group: inGroup, sync, wipe, prefetch, probe, pageDone: notify,
     get outbox() { return outbox; }, notes, on: f => listeners.add(f),
     online: () => !isOffline(), alive: () => { if (netDown) { netDown = false; notify(); } },
     noteServerDate: h => { offset = serverOffset(h, Date.now()); },

@@ -115,6 +115,9 @@ async function api(path, opts = {}) {
   }
 }
 Offline.init({ send: rawApi, loggedIn: () => !!tok });
+// a stock count made offline: its difference is worked out now, against the stock as it is on the server
+Offline.kinds.count = async e => countMovement(e.data, (await rawApi(`/items/ingredient_movements?limit=-1&filter[ingredient_id][_eq]=${encodeURIComponent(e.data.ingredientId)}&fields=quantity`))
+  .reduce((a, m) => a + Number(m.quantity), 0), Offline.fmtTime, new Date().toISOString());
 function logout(why) { store.removeItem('at'); store.removeItem('rt'); sessionStorage.clear(); tok = rt = me = null; resetSell(); Offline.wipe().catch(() => {}); start(typeof why === 'string' ? why : ''); } // the queue of offline changes stays
 
 // ---------- table config ----------
@@ -529,8 +532,10 @@ async function listPage(cfg, table_) {
     sorter = new Sortable(body.querySelector('tbody'), { handle: '.grip', animation: 150, onEnd: async () => {
       const ids = [...body.querySelectorAll('tbody tr')].map(tr => tr.dataset.pk);
       try {
-        for (const [i, id] of ids.entries())
-          if (was[id] !== i + 1) { await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [cfg.order]: i + 1 } }); was[id] = i + 1; }
+        await Offline.group(`Reorder ${cfg.title.toLowerCase()}`, async () => {
+          for (const [i, id] of ids.entries())
+            if (was[id] !== i + 1) { await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [cfg.order]: i + 1 } }); was[id] = i + 1; }
+        });
         note('Order saved');
       } catch (e) { note(e.message, true); route(); }
     } });
@@ -764,11 +769,17 @@ async function ingredientStock(id) {
     if (counted.value === '' || Number(counted.value) < 0) return note('Enter how much is there now (0 or more)', true);
     if (save.closest('form').dataset.dirty && !confirm('Your other unsaved changes on this ingredient will be lost. Save the count?')) return;
     save.disabled = true;
-    try { // worked out against the stock as it is now, not as it was when the page opened
-      const diff = Math.round((Number(counted.value) * factor - sum(await api(mine + '&fields=quantity'))) * 1e4) / 1e4;
-      if (diff) await api('/items/ingredient_movements', { method: 'POST', body: { ingredient_id: Number(id), quantity: diff, reason: 'adjustment',
-        notes: `count: ${counted.value} ${unit || ''}${why.value.trim() ? ' · ' + why.value.trim() : ''}` } });
-      await route(); note(diff ? 'Stock count saved' : 'Stock already matches that count');
+    const d = { ingredientId: id, counted: Number(counted.value), factor, unit, why: why.value.trim(), countedAt: Offline.now() };
+    try {
+      if (!Offline.online()) { // kept as "the stock is this much" and turned into a difference when it syncs (Offline.kinds.count, below)
+        await Offline.outbox.add({ kind: 'intent', intent: 'count', method: 'POST', path: '', body: null, data: d, madeAt: d.countedAt,
+          label: `Stock count: ${document.querySelector('#main h2')?.textContent.split('›').pop().trim() || 'ingredient ' + id}` });
+        await route(); return note('Stock count saved on this phone. It is added to the stock when you are back online.');
+      }
+      // worked out against the stock as it is now, not as it was when the page opened
+      const move = countMovement(d, sum(await api(mine + '&fields=quantity')), Offline.fmtTime, new Date().toISOString());
+      if (move) await api(move.path, { method: move.method, body: move.body });
+      await route(); note(move ? 'Stock count saved' : 'Stock already matches that count');
     } catch (e) { note(e.message, true); save.disabled = false; }
   }
   const save = h('button', { type: 'button', class: 'primary', onclick: saveCount }, 'Save count');
@@ -917,23 +928,28 @@ async function recordPage(cfg, table_, id) {
   const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
   const pluginPanels = isNew ? [] : pluginSlotLater('record.panel', { table: table_, id }); // below the form, outside it; a slow plugin does not hold the page
 
+  const thing = cfg.title.replace(/ies$/, 'y').replace(/s$/, '').toLowerCase();
   async function onSave(ev) {
     ev.preventDefault();
     const data = {};
     cfg.fields.forEach((fl, i) => { if (!els[i].disabled) data[fl.k] = readField(fl, els[i]); });
     Object.assign(data, cfg.fixed);
+    const called = data.name || data.nameen; // shown in the list of changes waiting to sync
     try {
-      let pk = id;
-      if (isNew && cfg.order) { const [m] = await api(`/items/${coll}?limit=1&sort=-${cfg.order}&fields=${cfg.order}`); data[cfg.order] = (m ? m[cfg.order] : 0) + 1; }
-      if (isNew) pk = (await api(`/items/${coll}`, { method: 'POST', body: data }))[cfg.pk];
-      else await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: data });
-      try {
-        for (const [i, kid] of kids.entries()) await syncKids(kid, pk, boxOf(i), existing[i]);
-        await recipe?.save(pk);
-      } catch (e) {
-        if (isNew) await api(`/items/${coll}/${encodeURIComponent(pk)}`, { method: 'DELETE' }).catch(() => {}); // undo the half-made record
-        throw e;
-      }
+      // one group: if a step fails when an offline save syncs, the record this save made is removed again
+      await Offline.group(`${isNew ? 'New' : 'Edit'} ${thing}${called ? ': ' + String(called).slice(0, 40) : ''}`, async () => {
+        let pk = id;
+        if (isNew && cfg.order) { const [m] = await api(`/items/${coll}?limit=1&sort=-${cfg.order}&fields=${cfg.order}`); data[cfg.order] = (m ? m[cfg.order] : 0) + 1; }
+        if (isNew) pk = (await api(`/items/${coll}`, { method: 'POST', body: data, pkField: cfg.pk }))[cfg.pk];
+        else await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'PATCH', body: data });
+        try {
+          for (const [i, kid] of kids.entries()) await syncKids(kid, pk, boxOf(i), existing[i]);
+          await recipe?.save(pk);
+        } catch (e) {
+          if (isNew) await api(`/items/${coll}/${encodeURIComponent(pk)}`, { method: 'DELETE' }).catch(() => {}); // undo the half-made record
+          throw e;
+        }
+      });
       location.hash = `#/${table_}`;
       note('Saved');
     } catch (e) { note(e.message, true); }
@@ -941,8 +957,8 @@ async function recordPage(cfg, table_, id) {
   async function onDelete() {
     const why = await cfg.blocked?.(rec);
     if (why) return note(why, true);
-    if (!confirm(`Delete this ${cfg.title.replace(/ies$/, 'y').replace(/s$/, '').toLowerCase()}?\n${cfg.deleteWarn || ''}`)) return;
-    try { await api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'DELETE' }); location.hash = `#/${table_}`; note('Deleted'); }
+    if (!confirm(`Delete this ${thing}?\n${cfg.deleteWarn || ''}`)) return;
+    try { await Offline.group(`Delete ${thing}`, () => api(`/items/${coll}/${encodeURIComponent(id)}`, { method: 'DELETE' })); location.hash = `#/${table_}`; note('Deleted'); }
     catch (e) { note(e.message, true); }
   }
 
@@ -1134,7 +1150,7 @@ async function shell() {
     h('main', { id: 'main' }), h('div', { id: 'msg' })));
   mountOfflineBar();
   route();
-  Offline.sync().then(() => Offline.prefetch(Object.entries(TABLES).filter(([n, c]) => Array.isArray(c.list) && canOpen(n)).map(([n, c]) => listUrl(c, n)))).catch(() => {});
+  Offline.prefetch(Object.entries(TABLES).filter(([n, c]) => Array.isArray(c.list) && canOpen(n)).map(([n, c]) => listUrl(c, n))).catch(() => {});
 }
 function noConnectionScreen() {
   $('#app').replaceChildren(h('div', { class: 'card login' }, h('h2', {}, 'Saulaya'),

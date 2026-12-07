@@ -10,7 +10,8 @@ function mountOfflineBar() {
 
   async function refresh() {
     if (!Offline.outbox) return;
-    const c = await Offline.outbox.counts(), off = !Offline.online(), age = Offline.cacheAges(), parts = [];
+    const c = await Offline.outbox.counts(), off = !Offline.online(), age = Offline.cacheAges(), parts = [], sell = typeof sellWaiting === 'function' ? sellWaiting() : { waiting: 0, attention: 0 };
+    c.waiting += sell.waiting; c.attention += sell.attention; // Sell keeps its own queue
     if (off) parts.push('Offline' + (age ? ` · data from ${Offline.fmtTime(age)}` : ''));
     if (syncing) parts.push('Syncing…');
     else if (c.waiting) parts.push(`${plural(c.waiting, 'change', 'changes')} waiting to sync`);
@@ -25,11 +26,12 @@ function mountOfflineBar() {
     if (syncing || !Offline.outbox) return;
     if (!Offline.online()) await Offline.probe(); // flagged offline, but maybe it is back (the browser sends no event for a server that was down)
     if (!Offline.online()) return refresh();
-    const was = await Offline.outbox.pendingCount();
+    const was = (await Offline.outbox.pendingCount()) + sellWaiting().waiting;
     syncing = was > 0; refresh();
     try {
       const r = await Offline.sync();
-      const now = await Offline.outbox.pendingCount();
+      await resumeSell();
+      const now = (await Offline.outbox.pendingCount()) + sellWaiting().waiting;
       if (r && was > now) note(`Synced ${plural(was - now, 'change', 'changes')}` + (r.notes.length ? '. ' + r.notes[0] + (r.notes.length > 1 ? ` (+${r.notes.length - 1} more: tap the bar)` : '') : ''));
     } finally { syncing = false; refresh(); }
   }
@@ -60,6 +62,7 @@ function mountOfflineBar() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') trigger(); });
   setInterval(() => { if (document.visibilityState === 'visible') trigger(); }, 30000);
   refresh();
+  trigger(); // right after logging in or opening the app: send what was waiting
 }
 // Log out asks first when changes are still waiting: they stay on this phone, under this login, and go out the next time this person logs in.
 async function askLogout() {

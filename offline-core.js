@@ -13,8 +13,9 @@ function changedFields(base, body) {
   return Object.fromEntries(Object.entries(body).filter(([k, v]) => !(k in base) || !sameValue(base[k], v)));
 }
 
-// Writes that need the server (files, publishing, users, plugins, using up stock, reports, login): never queued.
-const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\/(publish|preview)/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
+// Writes that need the server (files, the website editor, new plans, users, plugins, using up stock, reports, login): never queued.
+// (The ones whose page reads the new record's id from the answer, like a new plan or a website entry, cannot wait either.)
+const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\//, /^\/saulaya\/plans$/, /^\/saulaya\/make-batch/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
   /^\/saulaya\/rebuild-batches/, /^\/saulaya\/plans\/[^/]+\/(make|complete)/, /^\/saulaya\/sell\/report/,
   /^\/saulaya\/sell\/(order|edit-order|done-order|delete-order)$/]; // orders have their own queue in Sell (it passes noQueue); stock add and adjust queue like any save
 const blockedReason = (method, path) => (String(method).toUpperCase() !== 'GET' && BLOCKED.some(re => re.test(path)) ? 'Needs a connection' : null);
@@ -48,4 +49,14 @@ function parseItemPath(path) {
 const writeKind = (method, path) => (method === 'DELETE' ? 'delete' : method === 'POST' && parseItemPath(path)?.pk === null ? 'create' : 'edit');
 const wantsKey = (method, path) => method === 'POST' && parseItemPath(path)?.pk === null; // the server's repeat check covers these (Sell has its own request_id)
 
-if (typeof module !== 'undefined') module.exports = { changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp, parseItemPath, writeKind, wantsKey };
+// A stock count, as the movement that makes the stock what was counted. Worked out against the stock as it is when this runs,
+// which may be hours after it was counted: then the note says both times. d: { ingredientId, counted, factor, unit, why, countedAt }; sum: the movements added up.
+function countMovement(d, sum, fmt, nowIso) {
+  const diff = Math.round((Number(d.counted) * d.factor - sum) * 1e4) / 1e4;
+  if (!diff) return null;
+  const late = Date.parse(nowIso) - Date.parse(d.countedAt) > 2 * 60 * 1000;
+  const notes = `count: ${d.counted} ${d.unit || ''}${d.why ? ' · ' + d.why : ''}${late ? ` · counted ${fmt(d.countedAt)}, synced ${fmt(nowIso)}` : ''}`;
+  return { method: 'POST', path: '/items/ingredient_movements', body: { ingredient_id: Number(d.ingredientId), quantity: diff, reason: 'adjustment', notes } };
+}
+
+if (typeof module !== 'undefined') module.exports = { countMovement, changedFields, blockedReason, serverOffset, madeAt, newTmp, isTmp, swapTmp, hasTmp, parseItemPath, writeKind, wantsKey };

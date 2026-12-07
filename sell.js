@@ -27,6 +27,12 @@ const opt = (value, text, selected) => h('option', { value, selected: !!selected
 
 let sellState = null; // built once per login so the cart and the queue survive moving between pages
 function resetSell() { sellState = null; }
+// Sell's own queue is kept on the phone (pendingOrders:<user>); these let the offline bar count it and send it when the connection is back.
+function sellWaiting() {
+  let orders = []; try { orders = JSON.parse(lsGet('pendingOrders:' + me?.id) || '[]'); } catch { /* unreadable: nothing to count */ }
+  return { waiting: orders.filter(o => o.state === 'queued' || o.state === 'sending').length, attention: orders.filter(o => o.state === 'error').length };
+}
+async function resumeSell() { if (!me) return; const n = sellWaiting(); if (n.waiting) { sellState ||= makeSell(); await sellState.pump(); } }
 
 // ---------- Sell ----------
 const hashParam = k => new URLSearchParams(location.hash.split('?')[1]).get(k);
@@ -78,6 +84,7 @@ async function salePage(id) {
 function makeSell() {
   const STORE = 'pendingOrders:' + me.id;
   let skus = [], serverStock = {}, cart = [], editingId = null, orders = [], sending = false;
+  let held = false; // a send found no connection: nothing is tried again until the phone is online
   let view = 'sell', draft = null, delId = null, lastSold = null; // which screen, the sale edited in place, the one asked about, the last new one
   try { orders = JSON.parse(lsGet(STORE) || '[]').map(o => o.state === 'sending'
     ? { ...o, state: 'error', retry: true, error: 'The page closed before a reply arrived. Retry is safe.' } : o); } catch { orders = []; }
@@ -337,8 +344,9 @@ function makeSell() {
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
     const [path, body] = payloadFor(o);
     let r;
-    try { r = await api(path, { method: 'POST', body, signal: ctrl.signal }); }
+    try { r = await api(path, { method: 'POST', body, signal: ctrl.signal, noQueue: true }); }
     catch (e) {
+      if (e instanceof TypeError) { Object.assign(o, { state: 'queued', error: null }); held = true; return; } // no connection: it waits and goes out when the phone is back online
       const transient = e.name === 'AbortError' || e instanceof TypeError || e.message === 'Server error';
       Object.assign(o, { state: 'error', retry: transient, error: e.name === 'AbortError' ? 'Timed out. It may or may not have been saved. Retry is safe.'
         : e instanceof TypeError ? 'No connection. Retry is safe.' : transient ? 'Server error. Retry is safe.' : 'Not saved: ' + e.message });
@@ -352,12 +360,14 @@ function makeSell() {
   }
   async function pump() {
     if (sending) return;
+    if (held && !Offline.online()) return;
+    held = false;
     const o = orders.find(x => x.state === 'queued');
     if (!o) return;
     sending = true; o.state = 'sending'; persist(); renderOrders(); refreshProduct();
     try { await send(o); } finally { sending = false; }
     if (o.state === 'error') note(o.error, true); // the list of sales may be off screen on a phone
-    persist(); renderOrders(); refreshProduct(); pump();
+    persist(); renderOrders(); refreshProduct(); if (!held) pump();
   }
   const retry = o => { o.state = 'queued'; o.error = null; persist(); renderOrders(); pump(); };
   function revert(o) {
@@ -501,7 +511,7 @@ function makeSell() {
   }
   const el = h('div', { class: 'pos' }, h('div', { class: 'poshead' }, title, h('span', { class: 'sp' }), todayBtn, inSale), sellView, todayView);
 
-  return { el, setRecent, openSale, setSkus(list) {
+  return { el, setRecent, openSale, pump, setSkus(list) {
     skus = list; serverStock = Object.fromEntries(list.map(s => [s.sku, s.on_hand]));
     drawPicker(); refreshProduct(); renderCart(); renderOrders(); pump();
   } };

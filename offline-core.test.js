@@ -1,6 +1,6 @@
 // node offline-core.test.js
 const assert = require('assert');
-const { changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
+const { countMovement, changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
 
 // changedFields
 assert.deepStrictEqual(changedFields({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', c: null }), { b: 'y' }); // unchanged dropped
@@ -14,9 +14,10 @@ assert.deepStrictEqual(changedFields({ a: 1 }, { a: 1, extra: 'new' }), { extra:
 for (const [m, p] of [['POST', '/files'], ['POST', '/saulaya/plans/12/make'], ['POST', '/saulaya/plans/12/complete'], ['POST', '/saulaya/users'],
   ['PATCH', '/saulaya/users/abc'], ['POST', '/saulaya/site/publish'], ['POST', '/saulaya/site/preview'], ['PUT', '/saulaya/plugins/label-layout/settings'],
   ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login'],
+  ['POST', '/saulaya/plans'], ['POST', '/saulaya/make-batch'], ['PUT', '/saulaya/site/menus'], ['POST', '/saulaya/site/entries'],
   ['POST', '/saulaya/sell/delete-order'], ['POST', '/saulaya/sell/done-order'], ['POST', '/saulaya/sell/edit-order'], ['POST', '/saulaya/sell/order']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
 for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['PUT', '/saulaya/plans/12'],
-  ['GET', '/files/abc'], ['GET', '/saulaya/users'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
+  ['GET', '/files/abc'], ['PUT', '/saulaya/plans/12'], ['POST', '/saulaya/plans/12/notes'], ['GET', '/saulaya/users'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
 
 // server clock
 const dev = Date.parse('2026-12-07T10:00:00Z');
@@ -47,5 +48,16 @@ assert.strictEqual(wantsKey('POST', '/items/products'), true); // the server rem
 assert.strictEqual(wantsKey('POST', '/items/products/4'), false);
 assert.strictEqual(wantsKey('PATCH', '/items/products/4'), false);
 assert.strictEqual(wantsKey('POST', '/saulaya/sell/order'), false); // Sell has its own request_id
+
+// a stock count: worked out against the stock as it is when it is sent
+const hhmm = iso => iso.slice(11, 16);
+const c0 = { ingredientId: '7', counted: 12, factor: 1000, unit: 'kg', why: '', countedAt: '2026-12-07T10:00:00Z' };
+assert.deepStrictEqual(countMovement(c0, 10000, hhmm, '2026-12-07T10:01:00Z'),
+  { method: 'POST', path: '/items/ingredient_movements', body: { ingredient_id: 7, quantity: 2000, reason: 'adjustment', notes: 'count: 12 kg' } });
+assert.strictEqual(countMovement({ ...c0, counted: 10 }, 10000, hhmm, '2026-12-07T10:01:00Z'), null); // already matches
+assert.strictEqual(countMovement({ ...c0, counted: 0.1, factor: 1 }, 0.0333, hhmm, '2026-12-07T10:01:00Z').body.quantity, 0.0667); // rounded to 4 places
+assert.strictEqual(countMovement({ ...c0, counted: 5 }, 10000, hhmm, '2026-12-07T10:01:00Z').body.quantity, -5000); // a lower count removes stock
+assert.strictEqual(countMovement({ ...c0, why: 'shelf recount' }, 0, hhmm, '2026-12-07T14:05:00Z').body.notes, 'count: 12 kg · shelf recount · counted 10:00, synced 14:05');
+assert.strictEqual(countMovement({ ...c0, unit: '' }, 0, hhmm, '2026-12-07T10:01:00Z').body.notes, 'count: 12 '); // as the page always wrote it
 
 console.log('offline core ok');

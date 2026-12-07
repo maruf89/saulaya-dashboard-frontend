@@ -104,7 +104,7 @@ async function planPage(id) {
     saveBtn.disabled = true;
     try {
       const body = { name: doc.name, data: doc.data, version: doc.version };
-      const r = await api(isNew ? '/saulaya/plans' : `/saulaya/plans/${id}`, { method: isNew ? 'POST' : 'PUT', body });
+      const r = await Offline.group(`Save plan: ${String(doc.name || '').slice(0, 40)}`, () => api(isNew ? '/saulaya/plans' : `/saulaya/plans/${id}`, { method: isNew ? 'POST' : 'PUT', body }));
       planDrafts.del(id);
       if (isNew) location.hash = `#/plans/${r.id}`; else await route();
       note('Plan saved');
@@ -112,7 +112,7 @@ async function planPage(id) {
   });
   const remove = async () => {
     if (!confirm(`Delete the plan "${saved.name}"? Stock already recorded from it stays.`)) return;
-    try { await api(`/saulaya/plans/${id}`, { method: 'DELETE' }); planDrafts.del(id); location.hash = '#/plans'; note('Plan deleted'); }
+    try { await Offline.group(`Delete plan: ${String(saved.name).slice(0, 40)}`, () => api(`/saulaya/plans/${id}`, { method: 'DELETE' })); planDrafts.del(id); location.hash = '#/plans'; note('Plan deleted'); }
     catch (e) { note(e.message, true); }
   };
 

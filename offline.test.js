@@ -161,6 +161,17 @@ test('an offline delete removes the row from the cached list', async () => {
   assert.strictEqual(await O.cachedGet('/items/ingredients/3'), null);
 });
 
+test('a queued plan save goes out with the version the server has now', async () => {
+  const { O, sent, answers, setDown } = boot({ online: false });
+  answers['GET /saulaya/plans/12'] = { id: 12, version: 7 };
+  await O.write('PUT', '/saulaya/plans/12', { body: { name: 'May', data: {}, version: 3 } });
+  setDown(false);
+  await O.sync();
+  const put = sent.find(x => x.method === 'PUT');
+  assert.strictEqual(put.body.version, 7);
+  assert.strictEqual(put.body.name, 'May');
+});
+
 test('the clock offset from a Date header shifts madeAt', async () => {
   const { O } = boot({ online: false });
   O.noteServerDate(new Date(Date.now() + 3600e3).toUTCString());
