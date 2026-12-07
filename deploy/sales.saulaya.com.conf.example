@@ -20,6 +20,9 @@ server {
   # frame-src: plugin screens (Label Layout) run on their own origin, https://labels.sales.saulaya.com, served by its own server block; see backend/docs/PLUGINS.md.
   add_header Content-Security-Policy "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://labels.sales.saulaya.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
 
+  # The app is installable and works offline (manifest.webmanifest, sw.js). Both are served from this same folder and must stay no-cache.
+  # Older nginx versions do not know the .webmanifest type; this gives it the right one:
+  location = /manifest.webmanifest { default_type application/manifest+json; expires -1; try_files $uri =404; }
   # The files are not fingerprinted, so make browsers check for a new version each time.
   location / {
     add_header Cache-Control "no-cache" always;
@@ -35,7 +38,7 @@ server {
   # In case more than the site's files get copied here: never serve .git and the like, or the setup notes.
   # (.well-known stays open for the certificate renewal.)
   location ~ /\.(?!well-known/) { return 404; }
-  location ~ ^/(deploy/|assets/|README\.md|recipe\.test\.js) { return 404; }
+  location ~ ^/(deploy/|assets/|README\.md|[\w-]+\.test\.js) { return 404; }
 
   # The API container listens on 127.0.0.1:8055 only. The trailing slash drops the /api prefix.
   location /api/ {

@@ -1178,3 +1178,4 @@ function loginScreen(problem) {
 function start(problem) { if (tok) shell(); else loginScreen(problem); }
 addEventListener('hashchange', () => { if ($('#main')) route(); });
 start();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // the app opens without a connection (sw.js)
