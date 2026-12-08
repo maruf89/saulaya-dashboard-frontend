@@ -40,6 +40,16 @@ const amt = (base, unit) => { const n = Number(base), r = x => Math.round(x * 10
     : unit === 'l' || unit === 'ml' ? (Math.abs(n) >= 1000 ? big(n) + ' l' : r(n) + ' ml') : r(n) + (unit ? ' ' + unit : ''); };
 // a bare domain gets https://; anything else that is not http(s) is no link
 const webUrl = u => { u = (u || '').trim(); return /^https?:\/\//i.test(u) ? u : /^[^\s/:]+\.[^\s]+$/.test(u) ? 'https://' + u : ''; };
+// A part of a page that folds. It stays as the user left it, per page and title, on this device; open the first time.
+// asked: the address asked for it (?do=add), so it opens whatever was saved. head: the summary, when it is more than the title.
+const foldsSaved = () => { try { return JSON.parse(store.getItem('folds')) || {}; } catch { return {}; } };
+function section(title, kids, { open = true, asked = false, cls = '', head = h('h3', {}, title) } = {}) {
+  const key = `${location.hash.slice(2).split(/[/?]/)[0] || landing()}:${title}`, saved = foldsSaved()[key];
+  const d = h('details', { class: 'fold section ' + cls, open: asked || (saved ?? open) },
+    // after the click, when the browser has opened or closed it; a click on a button in the head toggles nothing
+    h('summary', { class: 'bar', onclick: () => setTimeout(() => store.setItem('folds', JSON.stringify({ ...foldsSaved(), [key]: d.open }))) }, head), kids);
+  return d;
+}
 const tile = (label, value, cls = '') => h('div', { class: 'stat ' + cls }, h('span', {}, label), h('b', {}, value));
 const isNum = v => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v));
 
@@ -260,7 +270,9 @@ const TABLES = {
       await picturePanel((await api('/items/skus/' + encodeURIComponent(sku) + '?fields=product_id')).product_id, sku)],
     list: ['sku', 'product_id', 'size_value', 'size_unit', 'price', 'status'],
     fields: [f('sku'), f('product_id', 'ref', { ref: ['products', 'id', 'id'] }), f('size_value', 'n'), sel('size_unit', ['ml', 'g', 'unit']),
-      f('price', 'n', { unit: '€' }), sel('status', STATUS), f('low_stock_at', 'n')],
+      f('price', 'n', { unit: '€' }), sel('status', STATUS), f('low_stock_at', 'n'),
+      ingRef('takes_ingredient_id', 'each one sold uses', { kind: 'ingredient' }, 'nothing: it is kept in stock'),
+      f('takes_amount', 'n', { l: 'amount per unit sold', hint: 'in g or ml of that ingredient, e.g. 4.2 g of blend for a cup. Such an item is made to order: it has no stock of its own' })],
     defaults: () => ({ currency: '€', status: 'draft', low_stock_at: 3 }),
   },
   products: {
@@ -280,13 +292,16 @@ const TABLES = {
   },
   // ingredients and supplies are two screens over one table, told apart by kind
   ingredients: {
-    title: 'Ingredients', pk: 'id', sort: 'name', panel: async id => [await ingredientUse(id), await ingredientStock(id)],
+    title: 'Ingredients', pk: 'id', sort: 'name', panel: async id => [await blendPanel(id), await ingredientUse(id), await ingredientStock(id)], measure: true,
     intro: 'In stock = bought on purchases − used in batches ± stock counts. Open an ingredient to see where its figure comes from, or to enter a count.',
     where: { kind: 'ingredient' }, fixed: { kind: 'ingredient' },
     list: ['id', 'name', 'supplier', 'pack_size', 'pack_unit', 'pack_price'], hide: ['id', 'pack_unit'],
     enrich: withStock,
     fields: [f('name'), f('organic', 'b'), f('supplier', 'supplier'), f('pack_size', 'n', { hint: 'one pack as you buy it, not your stock' }), sel('pack_unit', ['kg', 'g', 'l', 'ml', 'unit']),
-      f('pack_price', 'n', { unit: '€', hint: 'price of one pack, VAT included if the purchase added it' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
+      f('pack_price', 'n', { unit: '€', hint: 'price of one pack, with VAT and its share of the purchase’s shipping' }), f('restock_at', 'n', { l: 'warn below', hint: 'in g, ml or units; blank = when less than one batch is left' }), f('ordered_as_needed', 'b', { l: 'ordered as needed', hint: 'never warn that it is low (labels printed to order)' }),
+      f('blend_product_id', 'ref', { ref: ['products', 'id', 'id'], l: 'blend mixed from the recipe of', blank: 'not a blend',
+        hint: 'for a blend you mix yourself (in g): Make blend on this page takes that product’s ingredients out and adds the grams mixed' }),
+      f('link', 'text', { openUrl: true }), f('notes', 'area')],
     kids: [{ table: 'ingredient_translations', fk: 'ingredient_id', title: 'Display names on the label', tabs: 'lang',
       fields: [f('name', 'text', { l: 'display name' })] }],
   },
@@ -298,7 +313,7 @@ const TABLES = {
     enrich: async rows => { await withStock(rows); rows.forEach(r => { r.type = r.packaging_kind; delete r.packaging_kind; r.units_per_pack = r.pack_size; delete r.pack_size; const p = r.pack_price; delete r.pack_price; r.pack_price = p; }); },
     fields: [f('name'), sel('packaging_kind', ['container', 'label', 'lid', 'cup', 'tester', 'miscellaneous', 'resealable bag', 'other'], { l: 'type' }),
       f('supplier', 'supplier'), f('pack_size', 'n', { l: 'units per pack', hint: 'how many come in one pack, not your stock' }),
-      f('pack_price', 'n', { l: 'price per pack', unit: '€', hint: 'VAT included if the purchase added it' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
+      f('pack_price', 'n', { l: 'price per pack', unit: '€', hint: 'with VAT and its share of the purchase’s shipping' }), f('restock_at', 'n', { l: 'warn below', hint: 'in g, ml or units; blank = when less than one batch is left' }), f('ordered_as_needed', 'b', { l: 'ordered as needed', hint: 'never warn that it is low (labels printed to order)' }), f('link', 'text', { openUrl: true }), f('notes', 'area')],
   },
   suppliers: {
     title: 'Suppliers', pk: 'id', sort: 'name', list: ['id', 'name'], hide: ['id'], enrich: supplierSummary,
@@ -313,8 +328,10 @@ const TABLES = {
   },
   categories: {
     title: 'Categories', pk: 'id', sort: 'sort_order,id', order: 'sort_order',
-    list: ['id', 'sort_order'], enrich: categoryNames,
-    fields: [f('id'), labelRef('label_ingredient_id', 'default label', 'none')],
+    list: ['id', 'status', 'sort_order'], enrich: categoryNames,
+    fields: [f('id'), sel('status', ['live', 'internal', 'draft'], { hint: 'live: on the website and in Sell. internal: in Sell only, with one-off items (Market). draft: neither' }),
+      labelRef('label_ingredient_id', 'default label', 'none')],
+    defaults: () => ({ status: 'live' }),
     kids: [{ table: 'category_translations', fk: 'category_id', title: 'Name', tabs: 'lang', fields: [f('name')] }],
   },
   settings: {
@@ -551,6 +568,9 @@ async function listPage(cfg, table_) {
     } });
   }
   const search = h('input', { type: 'search', placeholder: 'Filter…', oninput: () => applyFilter() });
+  const MEASURES = { weight: ['g', 'kg'], volume: ['ml', 'l'], unit: ['unit'] }; // by the unit each row is bought in
+  const measure = cfg.measure ? h('select', { 'aria-label': 'Measured by', onchange: () => applyFilter() },
+    [['', 'Any measure'], ['weight', 'By weight (g, kg)'], ['volume', 'By volume (ml, l)'], ['unit', 'By the unit']].map(([v, t]) => opt(v, t))) : '';
   const date = () => h('input', { type: 'date', oninput: () => { preset.value = 'custom'; applyFilter(); } });
   const from = date(), to = date(), totals = h('div', { class: 'stats' });
   const preset = h('select', { onchange: () => { if (preset.value === 'custom') return;
@@ -559,14 +579,15 @@ async function listPage(cfg, table_) {
   function applyFilter() {
     const q = search.value.toLowerCase(), shown = [];
     body.querySelectorAll('tbody tr').forEach(tr => {
-      tr.hidden = !(tr.textContent.toLowerCase().includes(q) && (!cfg.period || inPeriod(tr._row[cfg.period], from.value, to.value)));
+      tr.hidden = !(tr.textContent.toLowerCase().includes(q) && (!cfg.period || inPeriod(tr._row[cfg.period], from.value, to.value))
+        && (!measure.value || MEASURES[measure.value].includes(tr._row.pack_unit)));
       if (!tr.hidden) shown.push(tr._row);
     });
-    filtered = !!q; syncSorter(); // reordering a filtered or sorted list would renumber the rows wrongly
+    filtered = !!q || !!measure.value; syncSorter(); // reordering a filtered or sorted list would renumber the rows wrongly
     if (cfg.period) totals.replaceChildren(tile('Total spent', eur.format(sumTotals(shown)), 'strong'), tile('Purchases', shown.length));
   }
   if (cfg.period) applyFilter();
-  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, cfg.title), search,
+  return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, cfg.title), search, measure,
     h('button', { class: 'primary', onclick: () => { location.hash = cfg.newHref || `#/${table_}/new`; } }, '+ New')), cfg.intro ? h('p', { class: 'muted' }, cfg.intro) : '',
     cfg.period ? [h('div', { class: 'card period' }, fieldRow({ l: 'Period' }, preset), fieldRow({ l: 'From' }, from), fieldRow({ l: 'Until' }, to),
       h('a', { href: '#/report' }, 'Compare with sales in the Report ↗')), totals] : '', body];
@@ -766,6 +787,22 @@ async function purchaseLive({ val, rows }) {
   return { el, run };
 }
 // The products whose recipe has this ingredient, each linked, with its share of that recipe.
+// a blend we mix ourselves: mixing takes its product's recipe out of stock and puts the grams mixed in
+async function blendPanel(id) {
+  const { blend_product_id: from } = await api(`/items/ingredients/${encodeURIComponent(id)}?fields=blend_product_id`);
+  if (!from) return '';
+  const grams = h('input', { type: 'number', min: 1, step: 'any' });
+  let rid = null; // the same request id until the amount changes: a retry after a lost answer mixes once
+  const btn = h('button', { class: 'primary', type: 'button', onclick: async () => {
+    if (!(Number(grams.value) > 0)) return note('Enter how many grams were mixed', true);
+    rid ||= newId(); btn.disabled = true;
+    try { await api('/saulaya/make-blend', { method: 'POST', body: { ingredient_id: Number(id), grams: Number(grams.value), request_id: rid } });
+      await route(); note(`Mixed ${grams.value} g`); } catch (e) { note(e.message, true); } finally { btn.disabled = false; }
+  } }, 'Make');
+  return h('div', { class: 'card', oninput: e => { e.stopPropagation(); rid = null; } }, h('h3', { style: 'margin-top:0' }, 'Make blend'),
+    h('p', { class: 'hint' }, 'Takes the ingredients of ', h('a', { href: `#/products/${encodeURIComponent(from)}` }, from), '’s recipe out of stock (with its waste) and adds the grams mixed. Its price per pack follows their cost.'),
+    h('div', { class: 'actions' }, fieldRow({ l: 'Grams mixed', unit: 'g' }, grams), btn));
+}
 async function ingredientUse(id) {
   const [lines, products, names] = await Promise.all([api('/items/product_recipe_lines?limit=-1&fields=product_id,ingredient_id,amount'),
     api('/items/products?limit=-1&fields=id,status'), api('/items/product_translations?limit=-1&filter[lang][_eq]=en&fields=product_id,name')]);
@@ -804,9 +841,10 @@ async function ingredientStock(id) {
     } catch (e) { note(e.message, true); save.disabled = false; }
   }
   const save = h('button', { type: 'button', class: 'primary', onclick: saveCount }, 'Save count');
-  const WHAT = { purchase: 'Bought', batch: 'Used in a batch', adjustment: 'Stock count' };
+  const WHAT = { purchase: 'Bought', batch: 'Used in a batch', adjustment: 'Stock count', blend: 'Blend mixed', sale: 'Sold (made to order)' };
   const from = m => { const p = m.reason === 'purchase' && /^purchase (\d+)$/.exec(m.notes || '');
-    return p ? h('a', { href: `#/purchases/${p[1]}` }, `Purchase #${p[1]} ↗`) : m.stock_batch_id ? h('a', { href: `#/stock_batches/${m.stock_batch_id}` }, `Batch #${m.stock_batch_id} · ${m.notes || ''} ↗`) : m.notes || ''; };
+    const sold = m.reason === 'sale' && /^sale (S-\d+)$/.exec(m.notes || '');
+    return sold ? h('a', { href: `#/sales/${sold[1]}` }, `Sale ${sold[1]} ↗`) : p ? h('a', { href: `#/purchases/${p[1]}` }, `Purchase #${p[1]} ↗`) : m.stock_batch_id ? h('a', { href: `#/stock_batches/${m.stock_batch_id}` }, `Batch #${m.stock_batch_id} · ${m.notes || ''} ↗`) : m.notes || ''; };
   // Correcting or removing a count: a later count keeps the amount it counted, so it absorbs the difference.
   async function changeCount(m, quantity, notes) { // quantity null = delete
     if (document.querySelector('#main form')?.dataset.dirty && !confirm('Your other unsaved changes on this ingredient will be lost. Continue?')) return;
@@ -844,7 +882,7 @@ async function ingredientStock(id) {
     return tr; }).reverse();
   return h('div', { oninput: e => e.stopPropagation(), onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); saveCount(); } } },
     h('div', { class: 'stats' }, tile('In stock now', amt(total, base), total < 0 ? 'strong bad' : 'strong'), tile('Bought', signed(by('purchase'))),
-      tile('Used in batches', signed(by('batch'))), tile('Count corrections', signed(by('adjustment')))),
+      tile('Used in batches', signed(by('batch'))), tile('Count corrections', signed(by('adjustment'))), by('blend') ? tile('Blends mixed', signed(by('blend'))) : '', by('sale') ? tile('Sold by the cup', signed(by('sale'))) : ''),
     h('p', { class: 'muted' }, 'In stock = bought on purchases − used in batches ± stock counts. Pack size and price below describe what you buy, not what you have.'),
     total < 0 ? h('p', { class: 'warn' }, 'Below zero: batches used more than was recorded as bought. Count what is there and save it below.') : '',
     h('div', { class: 'card countbox' }, fieldRow({ l: 'Counted now', unit: unit || '' }, counted), fieldRow({ l: 'Note' }, why), save),
@@ -948,7 +986,6 @@ async function recordPage(cfg, table_, id) {
     return h('div', { class: 'kids' }, h('div', {}, box, kid.appendOnly ? h('p', { class: 'muted' }, kid.appendOnly) : ''),
       h('button', { type: 'button', onclick: () => box.append(kidRow(kid)) }, kid.add || '+ Add line'), kid.tool?.(kid, box, { lines: () => recipe.lines() }) || '');
   });
-  const heads = kids.map(kid => h('h3', {}, kid.title));
   const boxOf = i => boxes[i].firstChild.firstChild;
   const recipe = cfg.recipe ? await cfg.recipe(id, isNew) : null;
   const panel = isNew || !cfg.panel ? '' : await cfg.panel(id);
@@ -1001,7 +1038,7 @@ async function recordPage(cfg, table_, id) {
     panel,
     h('div', { class: 'card' }, h('div', { class: 'grid' }, cfg.fields.map((fl, i) => fieldRow(fl, els[i])))),
     recipe ? recipe.el : '',
-    kids.map((kid, i) => [heads[i], boxes[i]]),
+    kids.map((kid, i) => section(kid.title, boxes[i])),
     h('div', { class: 'actions' },
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { type: 'button', onclick: () => { location.hash = `#/${table_}`; } }, 'Cancel'),
@@ -1035,20 +1072,20 @@ async function overviewPage() {
       tile('Low on stock', low.length, low.length ? 'bad' : ''),
       full ? tile('Items to restock', restock.length, restock.length ? 'bad' : '') : '',
       full ? tile('Recipes incomplete', gaps.length, gaps.length ? 'warnt' : '') : ''),
-    h('h3', {}, 'Low on stock'),
-    low.length ? table(low.map(r => ({ sku: r.sku, on_hand: r.on_hand, low_stock_at: r.low_stock_at })), full ? r => `#/skus/${encodeURIComponent(r.sku)}` : null)
-      : h('p', { class: 'muted' }, 'Every SKU is above its low-stock level.'),
-    full ? [h('h3', {}, 'Ingredients and supplies to restock ', h('small', {}, 'less in stock than one batch of a live SKU needs')),
-      restock.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'On hand', 'One batch needs', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
-        h('tbody', {}, restock.map(r => h('tr', {}, h('td', {}, r.name), h('td', { class: 'num neg' }, amt(r.on_hand_base, r.unit)), h('td', { class: 'num' }, amt(r.need_base, r.unit)),
-          h('td', {}, r.skus.join(', ')), h('td', {}, r.supplier ? r.supplier + ' · ' : '', webUrl(r.link) ? h('a', { href: webUrl(r.link), target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
+    section('Low on stock', low.length ? table(low.map(r => ({ sku: r.sku, on_hand: r.on_hand, low_stock_at: r.low_stock_at })), full ? r => `#/skus/${encodeURIComponent(r.sku)}` : null)
+      : h('p', { class: 'muted' }, 'Every SKU is above its low-stock level.')),
+    full ? [section('Ingredients and supplies to restock', [h('p', { class: 'hint' }, 'Below the level set on the item, or else less than one batch of a live SKU needs. Items ordered as needed never show.'),
+      restock.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'On hand', 'Warn below', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
+        h('tbody', {}, restock.map(r => h('tr', {}, h('td', {}, r.name), h('td', { class: 'num neg' }, amt(r.on_hand_base, r.unit)),
+          h('td', { class: 'num' }, r.restock_at != null ? amt(r.restock_at, r.unit) : ['one batch: ', amt(r.need_base, r.unit)]),
+          h('td', {}, (r.skus || []).join(', ')), h('td', {}, r.supplier ? r.supplier + ' · ' : '', webUrl(r.link) ? h('a', { href: webUrl(r.link), target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
             : h('a', { href: `#/ingredients/${r.id}` }, 'add link')))))))
-        : h('p', { class: 'muted' }, 'Everything used by a live SKU covers at least one batch.'),
-      h('h3', {}, 'Recipes needing attention'),
-      table(gaps.map(g => ({ sku: g.sku, status: g.status, missing: g.missing })),
-        r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`)] : '',
+        : h('p', { class: 'muted' }, 'Nothing is low.')]),
+      section('Recipes needing attention', table(gaps.map(g => ({ sku: g.sku, status: g.status, missing: g.missing })),
+        r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`))] : '',
     h('p', {}, h('a', { href: '#/stock' }, 'Stock for every SKU →')),
-    full ? h('details', {}, h('summary', {}, `Ingredient and supply stock (${stocked.length} of ${ing.length} have stock recorded)`), table(ing.map(r => ({ id: r.id, name: r.name, on_hand: amt(r.on_hand_base, r.unit) })), r => `#/ingredients/${r.id}`, { hide: ['id'] })) : ''];
+    full ? section('Ingredient and supply stock', table(ing.map(r => ({ id: r.id, name: r.name, on_hand: amt(r.on_hand_base, r.unit) })), r => `#/ingredients/${r.id}`, { hide: ['id'] }),
+      { open: false, head: h('h3', {}, `Ingredient and supply stock (${stocked.length} of ${ing.length} have stock recorded)`) }) : ''];
 }
 // The recipe's "Costs as you edit" figures, side by side for every SKU, or one category and size.
 async function costsPage() {
@@ -1146,6 +1183,15 @@ async function route() {
   } catch (e) { if (mine === navId) main.replaceChildren(h('p', { class: 'note err' }, e.message)); }
 }
 
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// ⌘← ⌘→ (also ⌘[ ⌘] and Alt+arrows) go back and forward in the installed app, unless the key is for a field; Escape closes the menu
+function navKeys(e) {
+  if (e.key === 'Escape') document.body.classList.remove('navopen');
+  if (!installed() || e.target.closest?.('input, textarea, select') || e.target.isContentEditable) return;
+  const mod = e.metaKey || e.ctrlKey, k = e.key;
+  const dir = (mod && (k === 'ArrowLeft' || k === '[')) || (e.altKey && k === 'ArrowLeft') ? -1 : (mod && (k === 'ArrowRight' || k === ']')) || (e.altKey && k === 'ArrowRight') ? 1 : 0;
+  if (dir) { e.preventDefault(); history.go(dir); }
+}
 async function shell() {
   try { me = await api('/saulaya/me'); }
   catch (e) {
@@ -1156,16 +1202,23 @@ async function shell() {
   await loadPlugins();
   const groups = [...NAV.map(([group, items]) => [group, [...items.filter(([p]) => canOpen(p.split('/')[0])),
     ...(group === 'Admin' && pluginsOverview() ? [['plugins', 'Plugins']] : [])]]), ['Plugins', pluginNav()]].filter(([, items]) => items.length);
-  // desktop: each group folds; phone: one row, every link in it
-  const phone = matchMedia('(max-width: 700px)');
-  const link = ([p, l]) => h('a', { href: '#/' + p, 'data-p': p, onclick: () => scrollTo(0, 0) }, l);
-  const menu = groups.map(([group, items]) => h('details', { class: 'ngroup', open: phone.matches }, h('summary', { class: 'ng' }, group), items.map(link)));
-  phone.onchange = () => menu.forEach(d => { d.open = phone.matches || !!d.querySelector('a.on'); });
+  // one menu everywhere: a sidebar on a wide screen, a drawer behind ☰ on a phone. A group of one page is a link to it.
+  const closeNav = () => document.body.classList.remove('navopen');
+  const link = ([p, l], cls) => h('a', { href: '#/' + p, 'data-p': p, class: cls, onclick: () => { closeNav(); scrollTo(0, 0); } }, l);
+  const menu = groups.map(([group, items]) => items.length === 1 ? link([items[0][0], group], 'ng solo')
+    : h('details', { class: 'ngroup' }, h('summary', { class: 'ng' }, group), items.map(i => link(i))));
+  // back and forward: an installed app has no browser buttons for them
+  const hist = () => installed() ? h('span', { class: 'hist' }, h('button', { type: 'button', 'aria-label': 'Back', title: 'Back (⌘←)', onclick: () => history.back() }, '‹'),
+    h('button', { type: 'button', 'aria-label': 'Forward', title: 'Forward (⌘→)', onclick: () => history.forward() }, '›')) : '';
   $('#app').replaceChildren(h('div', { class: 'shell' },
-    h('nav', {}, h('h1', {}, 'Saulaya'), menu,
+    h('header', { class: 'top' }, h('button', { type: 'button', class: 'burger', 'aria-label': 'Menu', onclick: () => document.body.classList.toggle('navopen') }, '☰'),
+      h('b', {}, 'Saulaya'), h('span', { class: 'sp' }), hist()),
+    h('div', { class: 'backdrop', onclick: closeNav }),
+    h('nav', {}, h('div', { class: 'navhead' }, h('h1', {}, 'Saulaya'), hist()), menu,
       h('div', { class: 'who' }, h('span', {}, me.name.split(' ')[0]), h('small', {}, me.role)),
       h('button', { onclick: askLogout }, 'Log out')),
     h('main', { id: 'main' }), h('div', { id: 'msg' })));
+  addEventListener('keydown', navKeys); // the same function each time: added once
   mountOfflineBar();
   route();
   Offline.prefetch(Object.entries(TABLES).filter(([n, c]) => Array.isArray(c.list) && canOpen(n)).map(([n, c]) => listUrl(c, n))).catch(() => {});

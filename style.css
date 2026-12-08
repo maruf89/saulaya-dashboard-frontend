@@ -53,8 +53,6 @@ label.f.wide { grid-column: 1 / -1; }
 .login label.f { margin-bottom: 12px; }
 @media (max-width: 700px) {
   .shell { flex-direction: column; }
-  nav { width: auto; display: flex; flex-wrap: wrap; gap: 4px; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
-  nav h1 { width: 100%; }
   main { padding: 16px; }
 }
 
@@ -135,13 +133,6 @@ details[open] summary { margin-bottom: 8px; }
 label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px; margin: 8px 0; accent-color: var(--accent); }
 .stats { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 @media (max-width: 700px) {
-  /* menu: one row you swipe sideways, no group names */
-  nav { flex-wrap: nowrap; overflow-x: auto; align-items: center; position: sticky; top: 0; z-index: 5; }
-  nav h1 { width: auto; margin: 0 8px 0 4px; flex: none; }
-  nav .ngroup, nav .ngroup::details-content { display: contents; }
-  nav .ng, nav summary.ng { display: none; }
-  nav a, nav button { flex: none; margin: 0; white-space: nowrap; }
-  nav .who { flex: none; margin: 0 4px; line-height: 1.2; white-space: nowrap; }
   /* tables: long names wrap so the numbers stay on screen */
   th, td { padding: 7px 8px; }
   td:not(.num) { white-space: normal; min-width: 130px; max-width: 200px; }
@@ -157,7 +148,6 @@ label.f input[type=checkbox] { align-self: flex-start; width: 20px; height: 20px
 
 /* ---------- calculator, report, stock, users ---------- */
 nav .who { margin: 16px 8px 0; font-size: 13px; }
-@media (max-width: 700px) { nav .who { margin: 0 4px; } }
 nav .who span { display: block; overflow-wrap: anywhere; }
 nav .who small { text-transform: capitalize; }
 .sellgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
@@ -373,3 +363,22 @@ body.hasbar { padding-top: 30px; }
 .syncpanel { max-width: 460px; width: calc(100% - 24px); border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
 .syncrow { padding: 8px 0; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
 .syncrow small { color: var(--muted); }
+
+/* ---------- menu: the sidebar; on a phone the same sidebar is a drawer behind ☰ ---------- */
+header.top, .backdrop { display: none; }
+.navhead { display: flex; align-items: center; gap: 6px; margin: 0 8px 14px; }
+.navhead h1 { margin: 0; flex: 1; }
+.hist { display: inline-flex; gap: 2px; }
+.hist button { margin: 0; padding: 0 10px; font-size: 20px; line-height: 1.3; }
+nav a.ng { display: block; padding: 4px 0; margin: 8px 10px 2px; border-radius: 0; background: none; }
+nav a.ng::after { content: '›'; float: right; }
+nav a.ng:hover:not(.on), nav a.ng.on { background: none; color: var(--accent); }
+@media (max-width: 700px) {
+  header.top { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); padding: 6px 10px; }
+  .burger { font-size: 20px; line-height: 1.3; padding: 0 10px; }
+  nav { position: fixed; top: 0; bottom: 0; left: 0; z-index: 21; width: min(280px, 85vw); box-sizing: border-box; overflow-y: auto; transform: translateX(-105%); transition: transform .2s; }
+  body.navopen nav { transform: none; }
+  body.navopen .backdrop { display: block; position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .35); }
+  .navhead .hist { display: none; } /* in the top bar */
+  body.hasbar header.top { top: 30px; }
+}

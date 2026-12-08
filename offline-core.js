@@ -15,7 +15,7 @@ function changedFields(base, body) {
 
 // Writes that need the server (files, the website editor, new plans, users, plugins, using up stock, reports, login): never queued.
 // (The ones whose page reads the new record's id from the answer, like a new plan or a website entry, cannot wait either.)
-const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\//, /^\/saulaya\/plans$/, /^\/saulaya\/make-batch/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
+const BLOCKED = [/^\/auth\//, /^\/files(\/|$)/, /^\/saulaya\/site\//, /^\/saulaya\/plans$/, /^\/saulaya\/make-(batch|blend)/, /^\/saulaya\/users(\/|$)/, /^\/saulaya\/plugins(\/|$)/,
   /^\/saulaya\/rebuild-batches/, /^\/saulaya\/plans\/[^/]+\/(make|complete)/, /^\/saulaya\/sell\/report/,
   /^\/saulaya\/sell\/(order|edit-order|done-order|delete-order)$/]; // orders have their own queue in Sell (it passes noQueue); stock add and adjust queue like any save
 const blockedReason = (method, path) => (String(method).toUpperCase() !== 'GET' && BLOCKED.some(re => re.test(path)) ? 'Needs a connection' : null);

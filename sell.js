@@ -51,8 +51,8 @@ async function sellPage() {
 
 // A saved sale, read-only: changes go through Sell, so there is one set of rules and one log.
 async function salePage(id) {
-  const [sale, skus] = await Promise.all([api('/saulaya/sell/order/' + encodeURIComponent(id)), api('/saulaya/sell/stock')]);
-  const d = sale.data, names = Object.fromEntries(skus.map(s => [s.sku, skuLabel(s)]));
+  const [sale, stock, selling] = await Promise.all([api('/saulaya/sell/order/' + encodeURIComponent(id)), api('/saulaya/sell/stock'), api('/saulaya/sell/skus')]);
+  const d = sale.data, names = Object.fromEntries([...stock, ...selling].map(s => [s.sku, skuLabel(s)])); // made-to-order items are not on the stock list
   const total = l => l.gift || l.price == null ? null : round2(l.quantity * l.price * (1 - d.discount / 100));
   const requestId = newId();
   const del = async () => {
@@ -74,7 +74,7 @@ async function salePage(id) {
     h('div', { class: 'stats' }, tile('Total', eur.format(round2(d.items.reduce((a, l) => a + (total(l) || 0), 0))), 'strong'),
       tile('Date', d.date), tile('Channel', d.channel), d.discount ? tile('Discount', d.discount + '%') : ''),
     h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'))),
-      h('tbody', {}, d.items.map(l => h('tr', {}, h('td', {}, names[l.sku] || l.sku), h('td', { class: 'num' }, l.quantity),
+      h('tbody', {}, d.items.map(l => h('tr', {}, h('td', {}, l.sku == null ? l.description : names[l.sku] || l.sku), h('td', { class: 'num' }, l.quantity),
         h('td', { class: 'num' }, l.gift ? 'gift' : l.price == null ? 'no price' : eur.format(l.price)), h('td', { class: 'num' }, total(l) == null ? '' : eur.format(total(l)))))))),
     d.notes ? h('p', {}, d.notes) : '',
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: () => { location.hash = '#/sell?edit=' + encodeURIComponent(sale.sale_id); } }, 'Edit in Sell'),
@@ -91,7 +91,7 @@ function makeSell() {
     ? { ...o, state: 'error', retry: true, error: 'The page closed before a reply arrived. Retry is safe.' } : o); } catch { orders = []; }
 
   const find = sku => skus.find(s => s.sku === sku);
-  const label = sku => { const s = find(sku); return s ? skuLabel(s) : sku; };
+  const label = line => { if (line.sku == null) return line.description; const s = find(line.sku); return s ? skuLabel(s) : line.sku; }; // a one-off has no sku, only a name
   const qtyOf = (data, sku) => data ? data.items.filter(i => i.sku === sku).reduce((t, i) => t + i.quantity, 0) : 0;
   // stock shown = last known server value minus whatever is still waiting to be sent
   const pendingDelta = sku => orders.reduce((d, o) => {
@@ -124,13 +124,19 @@ function makeSell() {
   const tiles = h('div', { class: 'opts', role: 'group', 'aria-label': 'Product' });
   const sizes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Size' });
   let category = '', picked = ''; // picked is a sku; nothing is picked until tapped, so nothing sells by accident
+  const ONE_OFF = ' one-off'; // picked for a one-off: sold with a name and price, not a product in stock (only in an internal category, like Market)
   const catOf = s => s.category || 'Other';
   const productOf = s => s.product_id ?? s.name;
-  function pick(sku) { picked = sku; say(addMsg, ''); refreshProduct(); drawPicker(); }
+  function pick(sku) {
+    if (sku === ONE_OFF) { gift.checked = false; price.disabled = false; } // its gift box is hidden: a tick left from the last product must not block the price
+    picked = sku; say(addMsg, ''); refreshProduct(); drawPicker();
+  }
   function drawPicker() {
     const names = [...new Set(skus.map(catOf))];
     if (!names.includes(category)) category = names[0] || '';
-    if (!find(picked)) picked = '';
+    if (!find(picked) && picked !== ONE_OFF) picked = '';
+    const internal = skus.some(s => catOf(s) === category && s.internal);
+    if (picked === ONE_OFF && !internal) picked = '';
     cats.replaceChildren(...names.map(c => btn('cc' + (c === category ? ' on' : ''), c, () => { category = c; pick(''); }, { 'aria-pressed': String(c === category) })));
     const products = new Map();
     for (const s of skus.filter(s => catOf(s) === category)) { const k = productOf(s); if (!products.has(k)) products.set(k, []); products.get(k).push(s); }
@@ -139,7 +145,8 @@ function makeSell() {
       const on = !!cur && productOf(cur) === k;
       return btn('opt' + (on ? ' on' : ''), [h('span', {}, list[0].name), h('i', { 'aria-hidden': 'true' }, on ? '●' : '○')],
         () => { if (!on) pick(list[0].sku); }, { 'aria-pressed': String(on) });
-    }));
+    }), internal ? btn('opt oneoff' + (picked === ONE_OFF ? ' on' : ''), [h('span', {}, 'One-off item…'), h('i', { 'aria-hidden': 'true' }, picked === ONE_OFF ? '●' : '○')],
+      () => pick(ONE_OFF), { 'aria-pressed': String(picked === ONE_OFF) }) : '');
     const same = cur ? products.get(productOf(cur)) || [] : [];
     sizes.parentNode.hidden = same.length < 2;
     sizes.replaceChildren(...same.map(s => btn(s.sku === picked ? 'on' : '', s.size, () => pick(s.sku), { 'aria-pressed': String(s.sku === picked) })));
@@ -154,13 +161,17 @@ function makeSell() {
   const stepQty = d => { qty.value = Math.max(1, (Number(qty.value) || 0) + d); drawFoot(); };
   const stepPrice = d => { if (gift.checked) return; price.value = Math.max(0, round2((Number(price.value) || 0) + d)); drawFoot(); };
   const addMsg = msgEl();
-  const current = () => find(picked);
-  const itemCard = h('div', { class: 'itemcard', hidden: true }, itemName, stockHint,
+  const current = () => picked === ONE_OFF ? { sku: null, oneOff: true } : find(picked);
+  const oneOffName = h('input', { type: 'text', maxlength: 100, list: 'oneoffs', placeholder: 'e.g. Decorative sack', 'aria-label': 'What is sold' });
+  const oneOffNames = h('datalist', { id: 'oneoffs' }); // names sold before, from the recent sales
+  const oneOffRow = h('div', { hidden: true }, fieldRow({ l: 'What is sold' }, oneOffName), oneOffNames);
+  const giftRow = h('label', { class: 'chk' }, gift, ' Gift');
+  const itemCard = h('div', { class: 'itemcard', hidden: true }, itemName, oneOffRow, stockHint,
     h('div', { class: 'row' }, h('b', {}, 'Units'), h('div', { class: 'stepper' },
       btn('round', '−', () => stepQty(-1), { 'aria-label': 'Fewer units' }), qty, btn('round', '+', () => stepQty(1), { 'aria-label': 'More units' }))),
     h('div', { class: 'row line' }, h('b', {}, 'Price €'), h('div', { class: 'stepper' },
       btn('pill', '−€1', () => stepPrice(-1), { 'aria-label': 'Lower price by 1 euro' }), price, btn('pill', '+€1', () => stepPrice(1), { 'aria-label': 'Raise price by 1 euro' }))),
-    h('label', { class: 'chk' }, gift, ' Gift'));
+    giftRow);
   const pickHint = h('p', { class: 'muted' }, 'Tap a product to sell it.');
   function refreshProduct() {
     const s = current();
@@ -169,7 +180,14 @@ function makeSell() {
     const key = s.sku + (gift.checked ? ' gift' : ''); // a redraw (stock changed) must not undo a typed price
     if (itemCard.dataset.key !== key) price.value = gift.checked || s.price == null ? '' : s.price;
     itemCard.dataset.key = key;
+    // a one-off: its name and price are typed; it is never a gift (a gift is stock given away)
+    itemName.hidden = !!s.oneOff; oneOffRow.hidden = !s.oneOff; giftRow.hidden = !!s.oneOff;
+    if (s.oneOff) {
+      oneOffNames.replaceChildren(...[...new Set(orders.flatMap(o => o.data.items).filter(i => i.sku == null).map(i => i.description))].map(d => h('option', { value: d })));
+      stockHint.textContent = 'Not taken from stock'; stockHint.className = 'hint'; return drawFoot();
+    }
     itemName.textContent = skuLabel(s);
+    if (s.made_to_order) { stockHint.textContent = 'Made to order'; stockHint.className = 'hint'; return drawFoot(); }
     const n = shown(s.sku), low = n <= s.low_stock_at;
     stockHint.textContent = `In stock: ${n}${low ? ' (low)' : ''}`;
     stockHint.className = 'hint' + (low ? ' warnText' : '');
@@ -182,13 +200,19 @@ function makeSell() {
     if (!s) return bad('Choose a product.');
     const q = Number(qty.value);
     if (!Number.isInteger(q) || q < 1) return bad('Quantity must be a whole number.');
-    const isGift = gift.checked, p = isGift || price.value === '' ? null : Number(price.value);
+    const isGift = gift.checked && !s.oneOff, p = isGift || price.value === '' ? null : Number(price.value);
     if (p !== null && (isNaN(p) || p < 0)) return bad('Invalid price.');
+    if (s.oneOff) {
+      const name = oneOffName.value.trim();
+      if (!name) return bad('Write what is sold.');
+      if (p === null) return bad('A one-off needs a price.');
+      return { sku: null, description: name.slice(0, 100), quantity: q, price: p, gift: false };
+    }
     return { sku: s.sku, quantity: q, price: p, gift: isGift };
   }
-  const clearItem = () => { qty.value = 1; gift.checked = false; price.disabled = false; delete itemCard.dataset.key; }; // gifting never carries over by accident
+  const clearItem = () => { qty.value = 1; gift.checked = false; price.disabled = false; oneOffName.value = ''; delete itemCard.dataset.key; }; // gifting never carries over by accident
   const merged = (list, line) => {
-    const out = clone(list), same = out.find(l => l.sku === line.sku && !!l.gift === line.gift && l.price === line.price);
+    const out = clone(list), same = out.find(l => l.sku === line.sku && l.description === line.description && !!l.gift === line.gift && l.price === line.price);
     if (same) same.quantity += line.quantity; else out.push(line);
     return out;
   };
@@ -214,7 +238,7 @@ function makeSell() {
     add.disabled = !s; quick.disabled = !s || gift.checked;
     addSum.textContent = !s ? '' : gift.checked ? 'gift' : p == null ? 'no price' : money(round2(q * p));
     quickLabel.textContent = withCart() ? 'Quick sell all' : 'Quick sell';
-    const items = [...(withCart() ? cart : []), { sku: picked, quantity: q, price: p, gift: false }];
+    const items = [...(withCart() ? cart : []), { quantity: q, price: p, gift: false }];
     quickSum.textContent = quick.disabled ? '' : !withCart() && p == null ? 'no price' : money(calc({ items, discount: withCart() ? Number(discount.value) : 0 }).total);
   }
   // one tap. Alone: this item, paid, today, no discount. With a cart: the cart plus this item, with the cart's settings.
@@ -229,7 +253,7 @@ function makeSell() {
     picked = ''; clearItem();
     if (all) resetCart();
     queueNew(data); drawPicker();
-    note(`Quick sell: ${data.items.map(i => `${i.quantity} × ${label(i.sku)}`).join(', ')}${data.items.some(i => !i.gift && i.price != null) ? ', ' + money(calc(data).total) : ''}`);
+    note(`Quick sell: ${data.items.map(i => `${i.quantity} × ${label(i)}`).join(', ')}${data.items.some(i => !i.gift && i.price != null) ? ', ' + money(calc(data).total) : ''}`);
   }
 
   // ----- cart -----
@@ -254,9 +278,9 @@ function makeSell() {
 
   function renderCart() {
     cartList.replaceChildren(...cart.map((l, i) => h('li', {},
-      h('div', {}, h('b', {}, label(l.sku)), h('small', {}, `${l.quantity} × ${l.gift ? 'gift' : l.price == null ? 'no price' : money(l.price)}`)),
+      h('div', {}, h('b', {}, label(l)), h('small', {}, `${l.quantity} × ${l.gift ? 'gift' : l.price == null ? 'no price' : money(l.price)}`)),
       h('b', {}, l.gift ? 'gift' : l.price == null ? '' : money(round2(l.quantity * l.price))),
-      btn('rm', '×', () => { cart.splice(i, 1); renderCart(); }, { 'aria-label': `Remove ${label(l.sku)} from cart` }))));
+      btn('rm', '×', () => { cart.splice(i, 1); renderCart(); }, { 'aria-label': `Remove ${label(l)} from cart` }))));
     emptyNote.hidden = cart.length > 0;
     cartCount.textContent = cart.length === 1 ? '1 line' : `${cart.length} lines`;
     inSale.textContent = `${cart.length} in sale`;
@@ -339,7 +363,7 @@ function makeSell() {
   }
   function payloadFor(o) {
     const body = { request_id: o.reqId,
-      items: o.data.items.filter(l => !l.gift).map(l => ({ sku: l.sku, quantity: l.quantity, unit_price: l.price == null ? '' : l.price })),
+      items: o.data.items.filter(l => !l.gift).map(l => ({ ...(l.sku == null ? { description: l.description } : { sku: l.sku }), quantity: l.quantity, unit_price: l.price == null ? '' : l.price })),
       gifts: o.data.items.filter(l => l.gift).map(l => ({ sku: l.sku, quantity: l.quantity })),
       discount_pct: o.data.discount, date: o.data.date, channel: o.data.channel, notes: o.data.notes, pending: !!o.data.pending };
     if (o.op === 'create') return ['/saulaya/sell/order', body];
@@ -422,15 +446,15 @@ function makeSell() {
     return h('div', { class: 'sale editing' },
       h('div', { class: 'row' }, h('b', {}, `Edit ${o.saleId}`), h('b', {}, money(calc(draft.data).total))),
       draft.data.items.map((l, i) => h('div', { class: 'editline' },
-        h('div', { class: 'row' }, h('span', {}, label(l.sku)),
-          btn('rm', '×', () => set(d => d.items.splice(i, 1)), { 'aria-label': `Remove ${label(l.sku)} from this sale`, disabled: draft.data.items.length < 2 })),
+        h('div', { class: 'row' }, h('span', {}, label(l)),
+          btn('rm', '×', () => set(d => d.items.splice(i, 1)), { 'aria-label': `Remove ${label(l)} from this sale`, disabled: draft.data.items.length < 2 })),
         h('div', { class: 'row' },
-          h('div', { class: 'stepper' }, btn('pill', '−', () => set(d => { d.items[i].quantity = Math.max(1, l.quantity - 1); }), { 'aria-label': `Fewer ${label(l.sku)}` }),
-            h('b', {}, l.quantity), btn('pill', '+', () => set(d => { d.items[i].quantity = l.quantity + 1; }), { 'aria-label': `More ${label(l.sku)}` })),
+          h('div', { class: 'stepper' }, btn('pill', '−', () => set(d => { d.items[i].quantity = Math.max(1, l.quantity - 1); }), { 'aria-label': `Fewer ${label(l)}` }),
+            h('b', {}, l.quantity), btn('pill', '+', () => set(d => { d.items[i].quantity = l.quantity + 1; }), { 'aria-label': `More ${label(l)}` })),
           l.gift ? h('span', { class: 'muted' }, 'gift') : h('div', { class: 'stepper' },
-            btn('pill', '−€1', () => set(d => { d.items[i].price = Math.max(0, round2((l.price || 0) - 1)); }), { 'aria-label': `Lower price of ${label(l.sku)} by 1 euro` }),
+            btn('pill', '−€1', () => set(d => { d.items[i].price = Math.max(0, round2((l.price || 0) - 1)); }), { 'aria-label': `Lower price of ${label(l)} by 1 euro` }),
             h('b', {}, l.price == null ? '—' : money(l.price)),
-            btn('pill', '+€1', () => set(d => { d.items[i].price = round2((l.price || 0) + 1); }), { 'aria-label': `Raise price of ${label(l.sku)} by 1 euro` }))))),
+            btn('pill', '+€1', () => set(d => { d.items[i].price = round2((l.price || 0) + 1); }), { 'aria-label': `Raise price of ${label(l)} by 1 euro` }))))),
       h('div', { class: 'acts' }, btn('primary', 'Done', () => finishEdit(o)), btn('', 'Discard changes', () => { draft = null; renderOrders(); }),
         btn('', 'More (add items, date…)', () => { const { data } = draft; if (startEdit(o)) loadIntoCart(data); })));
   }
@@ -454,7 +478,7 @@ function makeSell() {
     const paid = o.data.items.some(i => !i.gift);
     return h('div', { class: 'sale ' + (o.state === 'error' ? 'failed' : o.state === 'ok' ? 'done' : 'pending') + (deleted ? ' deleted' : '') },
       h('div', { class: 'row' }, h('span', {}, h('b', {}, timeOf(o)), h('small', {}, ' ' + (o.saleId || 'New sale'))), h('b', { class: 'tot' }, paid ? money(calc(o.data).total) : 'gift only')),
-      h('div', { class: 'lines' }, o.data.items.map(i => `${i.quantity} × ${label(i.sku)}${i.gift ? ' — gift' : i.price == null ? '' : ' @ ' + money(i.price)}`).join('\n')),
+      h('div', { class: 'lines' }, o.data.items.map(i => `${i.quantity} × ${label(i)}${i.gift ? ' — gift' : i.price == null ? '' : ' @ ' + money(i.price)}`).join('\n')),
       h('div', { class: 'meta' }, [o.data.channel, o.data.discount ? o.data.discount + '% off' : '', o.data.pending ? 'pending order' : '', statusText(o)].filter(Boolean).join(' · ')),
       o.data.notes ? h('div', { class: 'meta' }, o.data.notes) : '',
       o.warn ? h('div', { class: 'meta warnText' }, o.warn) : '',
@@ -574,9 +598,9 @@ async function reportPage() {
         tile('Before discounts', eur.format(s.gross)), tile('Discounts given', eur.format(s.discount)), s.gifted_units == null ? '' : tile('Gifted units', s.gifted_units)),
       notes.map(n => h('p', { class: 'hint' }, n)),
       !s.orders ? h('p', { class: 'muted' }, 'No sales in this period.') : [
-        h('h3', {}, 'By product'), grid(['Product', 'Units', 'Net'], r.by_product.map(p => [`${p.name} (${p.size})`, p.units, eur.format(p.net)])),
-        h('h3', {}, 'By channel'), grid(['Channel', 'Orders', 'Net'], r.by_channel.map(c => [c.channel, c.orders, eur.format(c.net)])),
-        h('h3', {}, 'By day'), grid(['Day', 'Orders', 'Net'], r.by_day.map(d => [d.day, d.orders, eur.format(d.net)])),
+        section('By product', grid(['Product', 'Units', 'Net'], r.by_product.map(p => [p.size ? `${p.name} (${p.size})` : p.name, p.units, eur.format(p.net)]))),
+        section('By channel', grid(['Channel', 'Orders', 'Net'], r.by_channel.map(c => [c.channel, c.orders, eur.format(c.net)]))),
+        section('By day', grid(['Day', 'Orders', 'Net'], r.by_day.map(d => [d.day, d.orders, eur.format(d.net)]))),
         salesList(r),
         h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))],
       canOpen('sales') ? h('p', {}, h('a', { href: '#/sales' }, 'All sales, including pending orders →')) : '')].filter(Boolean));
@@ -618,10 +642,10 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
   const shownRows = rows.filter(s => s.status === 'live' || (s.status === 'discontinued' ? s.on_hand > 0 : s.on_hand !== 0)); // draft, or discontinued with nothing left, stay out of the list
   // grouped by category; the Stock heading sorts within each group: first click low to high, next high to low, and so on
   let order = 0; // 0 = as listed, 1 = low first, -1 = high first
-  const sortBtn = h('button', { type: 'button', onclick: () => { order = order === 1 ? -1 : 1; draw(); } });
+  const sortBtn = h('button', { type: 'button', onclick: e => { e.preventDefault(); order = order === 1 ? -1 : 1; draw(); } }); // preventDefault: it sits in the fold's head
   const body = h('div');
   const skuRow = s => h('div', { class: 'sk' },
-    h('div', {}, h('div', {}, skuLabel(s), s.status !== 'live' ? h('span', { class: 'tag' }, s.status) : '', s.on_hand <= s.low_stock_at ? (s.status === 'live' ? h('span', { class: 'tag low' }, 'low') : s.status === 'discontinued' ? h('span', { class: 'tag last' }, 'last units') : '') : ''),
+    h('div', {}, h('div', {}, canOpen('skus') ? h('a', { href: `#/skus/${encodeURIComponent(s.sku)}` }, skuLabel(s)) : skuLabel(s), s.status !== 'live' ? h('span', { class: 'tag' }, s.status) : '', s.on_hand <= s.low_stock_at ? (s.status === 'live' ? h('span', { class: 'tag low' }, 'low') : s.status === 'discontinued' ? h('span', { class: 'tag last' }, 'last units') : '') : ''),
       h('small', {}, `in ${s.in} · sold ${s.sold} · adjusted ${s.adjusted}`)),
     h('div', { class: 'n' }, String(s.on_hand)));
   function draw() {
@@ -632,8 +656,8 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
       (order ? [...items].sort((a, b) => order * (Number(a.on_hand) - Number(b.on_hand))) : items).map(skuRow))));
   }
   draw();
-  const list = h('div', { class: 'card' }, h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h3', { style: 'margin-top:0' }, 'Stock on hand'), sortBtn),
-    rows.length > shownRows.length ? h('p', { class: 'hint' }, `${rows.length - shownRows.length} draft or discontinued item(s) with no stock are hidden.`) : '', body);
+  const list = section('Stock on hand', [rows.length > shownRows.length ? h('p', { class: 'hint' }, `${rows.length - shownRows.length} draft or discontinued item(s) with no stock are hidden.`) : '', body],
+    { cls: 'card', head: [h('h3', {}, 'Stock on hand'), h('span', { class: 'sp' }), sortBtn] });
   const skuSelect = () => h('select', {}, rows.map(s => opt(s.sku, skuLabel(s))));
   function stockForm(key, title, hint, path, fields, body, okText) {
     const msg = msgEl(), btn = h('button', { class: 'primary', type: 'submit' }, 'Save');
@@ -661,7 +685,7 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
     make: stockForm('make', 'Make a batch', 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).', '/saulaya/make-batch',
       [fieldRow({ l: 'Product' }, mSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Units made' }, mQty), fieldRow({ l: 'Batch ref (optional)' }, mRef))],
       () => ({ sku: mSku.value, units: Number(mQty.value), ref: mRef.value || null }), r => `Batch #${r.id} recorded: stock added, ingredients taken out`),
-    add: stockForm('add', 'Add stock', 'For stock that was not made from a recipe: it does not take ingredients out. For a batch you made, use Batches.', '/saulaya/sell/add-stock',
+    add: stockForm('add', 'Add stock without a recipe', 'For stock that was not made from a recipe (bought in, or found in a count): it does not take ingredients out.', '/saulaya/sell/add-stock',
       [fieldRow({ l: 'Product' }, aSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Quantity' }, aQty), fieldRow({ l: 'Date' }, aDate)),
         fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ k: 'notes', l: 'Notes (optional)' }, aNotes)],
       () => ({ sku: aSku.value, quantity: Number(aQty.value), date: aDate.value, batch_ref: aBatch.value, notes: aNotes.value }), r => `Added. On hand now: ${r.on_hand}`),
@@ -670,18 +694,20 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
         fieldRow({ l: 'Reason' }, jReason), h('datalist', { id: 'reasons' }, ['Gift', 'Sample', 'Breakage', 'Recount'].map(r => h('option', { value: r })))],
       () => ({ sku: jSku.value, quantity_change: Number(jQty.value), date: jDate.value, reason: jReason.value }), r => `Saved. On hand now: ${r.on_hand}`),
   };
-  const asked = hashParam('do') === 'make', makeFold = batchOnly ? h('details', { class: 'fold', open: asked }, h('summary', {}, 'Make a batch without a plan'), cards.make) : null;
-  if (batchOnly && asked) setTimeout(() => makeFold.scrollIntoView({ block: 'start' }), 0); // below the plans
-  if (batchOnly) return [makeFold,
-    h('details', { class: 'fold' }, h('summary', {}, batches ? `Batches made (${batches.length})` : 'Batches made'),
-      batches ? [h('p', { class: 'hint' }, 'Includes those marked as made on a plan. Click one to correct or remove it.'),
+  const asked = hashParam('do'), fold = (key, title) => section(title, cards[key], { open: false, asked: asked === key });
+  const makeFold = batchOnly ? fold('make', 'Make a batch without a plan') : null, addFold = batchOnly ? fold('add', 'Add stock without a recipe') : null;
+  if (batchOnly && cards[asked]) setTimeout(() => (asked === 'add' ? addFold : makeFold).scrollIntoView({ block: 'start' }), 0); // below the plans
+  if (batchOnly) return [makeFold, addFold,
+    section('Batches made', batches ? [h('p', { class: 'hint' }, 'Includes those marked as made on a plan. Click one to correct or remove it.'),
         table(batches.map(({ from_plan, ...b }) => ({ ...b, source: from_plan ? 'plan' : '' })), r => `#/stock_batches/${r.id}`, { hide: ['id'] })]
-        : h('p', { class: 'muted' }, 'Needs a connection.'))];
+        : h('p', { class: 'muted' }, 'Needs a connection.'), { open: false, head: h('h3', {}, batches ? `Batches made (${batches.length})` : 'Batches made') })];
   const show = key => cards[key]?.scrollIntoView({ behavior: 'smooth', block: 'start' }); // below the list on a phone
   if (cards[hashParam('do')]) setTimeout(() => show(hashParam('do')), 0);
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Stock'), h('span', { class: 'sp' }), planBtn),
-    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.add, cards.adjust,
-      h('details', { class: 'fold' }, h('summary', {}, 'Recent adjustments'),
-        adjusted ? table(adjusted, r => `#/adjustments/${r.id}`, { hide: ['id'] }) : h('p', { class: 'muted' }, 'Needs a connection.'),
-        h('p', {}, h('a', { href: '#/adjustments' }, 'All adjustments →')))))];
+    h('div', { class: 'sellgrid' }, list, h('div', {}, cards.adjust,
+      h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Made or bought stock?'),
+        h('p', { class: 'hint' }, 'Stock comes in on the Batches page: a batch takes its ingredients out, stock without a recipe does not.'),
+        h('p', {}, h('a', { href: '#/plans?do=make' }, 'Make a batch →'), ' · ', h('a', { href: '#/plans?do=add' }, 'Add stock without a recipe →'))),
+      section('Recent adjustments', [adjusted ? table(adjusted, r => `#/adjustments/${r.id}`, { hide: ['id'] }) : h('p', { class: 'muted' }, 'Needs a connection.'),
+        h('p', {}, h('a', { href: '#/adjustments' }, 'All adjustments →'))], { open: false })))];
 }
