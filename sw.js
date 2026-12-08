@@ -4,7 +4,7 @@
 const CACHE = 'saulaya-shell-v1';
 // keep in step with the scripts in index.html
 const SHELL = ['./', 'index.html', 'style.css', 'config.js', 'sortable.min.js', 'recipe.js', 'offline-core.js', 'outbox.js', 'offline.js', 'offline-ui.js',
-  'sell.js', 'users.js', 'plans.js', 'plugins.js', 'website.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'sell.js', 'users.js', 'plans.js', 'plugins.js', 'website.js', 'search.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting())); // one missing file must not stop the rest

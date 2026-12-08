@@ -221,9 +221,9 @@ async function planPage(id) {
     const t = planTotals(doc.data.items);
     const line = r => {
       const have = stock[r.ingredient_id] || 0, short = r.todo - have > 0.00005, l = links?.[r.ingredient_id], buy = webUrl(l?.link);
-      return h('tr', {}, h('td', {}, r.name), h('td', { class: 'num' }, matQty(r.total, r.unit)), h('td', { class: 'num' }, matQty(r.todo, r.unit)),
+      return h('tr', {}, h('td', {}, linkTo('ingredients', r.ingredient_id, r.name)), h('td', { class: 'num' }, matQty(r.total, r.unit)), h('td', { class: 'num' }, matQty(r.todo, r.unit)),
         h('td', { class: 'num' }, matQty(have, r.unit)), h('td', { class: 'num neg' }, short ? matQty(r.todo - have, r.unit) : ''),
-        links ? h('td', {}, l?.supplier ? l.supplier + ' · ' : '', buy ? h('a', { href: buy, target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
+        links ? h('td', {}, l?.supplier ? [linkTo('suppliers', l.supplier), ' · '] : '', buy ? h('a', { href: buy, target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
           : h('a', { href: `#/ingredients/${r.ingredient_id}` }, 'add link')) : '');
     };
     totals.replaceChildren(h('div', { class: 'tw' }, h('table', {},
@@ -266,7 +266,7 @@ async function planPage(id) {
     const count = h('span', { class: 'muted' }), showCount = () => { count.textContent = `× ${near(it.units)}`; };
     showCount(); refresh.push(showCount);
     return h('details', { class: 'fold card batch', open: !it.made },
-      h('summary', { class: 'bar' }, h('h3', {}, it.name, ' ', count, it.made ? h('span', { class: 'tag' }, '🔒 made') : ''), h('span', { class: 'sp' }),
+      h('summary', { class: 'bar' }, h('h3', {}, linkTo('skus', it.sku, it.name), ' ', count, it.made ? h('span', { class: 'tag' }, '🔒 made') : ''), h('span', { class: 'sp' }),
         it.made || completed ? '' : make),
       it.made ? [h('p', { class: 'muted' }, `Made ${when(new Date(it.made.at))}${saved?.users[it.made.user_id] ? ' by ' + saved.users[it.made.user_id] : ''}`), batchInfo(it)] : '',
       h('div', { class: 'batchnums' },
@@ -286,7 +286,7 @@ async function planPage(id) {
           onclick: () => { doc.data.items = doc.data.items.filter(i => i !== it); changed(); route(); } }, 'Remove batch'),
         h('small', {}, 'Locked: changing one ingredient changes the others and the units. Untick to change one alone.')) : '',
       h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
-        h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, l.name, l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
+        h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, linkTo('ingredients', l.ingredient_id, l.name), l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
           h('td', { class: 'num' }, material(l, 'amount'), l.unit === 'unit' ? '' : ' ' + l.unit),
           drops ? h('td', { class: 'num' }, l.drops == null ? '' : material(l, 'drops')) : ''))))),
       it.recipe_notes ? fieldRow({ k: 'notes', l: 'Recipe notes', filled: true }, text(it.recipe_notes)) : '',

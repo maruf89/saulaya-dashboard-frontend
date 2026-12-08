@@ -382,3 +382,21 @@ nav a.ng:hover:not(.on), nav a.ng.on { background: none; color: var(--accent); }
   .navhead .hist { display: none; } /* in the top bar */
   body.hasbar header.top { top: 30px; }
 }
+
+/* ---------- search: under Saulaya in the sidebar, top right on a phone ---------- */
+.search { position: relative; margin: 0 8px 8px; }
+.search input { width: 100%; box-sizing: border-box; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.found { position: absolute; top: calc(100% + 4px); left: 0; z-index: 12; width: 300px; max-height: 70vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.found button, nav .found button { display: block; width: 100%; margin: 0; border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 6px; }
+.found button.on, .found button:hover { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.found small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.found p { margin: 0; padding: 7px 10px; color: var(--muted); }
+#main h3 { scroll-margin-top: 12px; }
+@media (max-width: 700px) {
+  nav .search { display: none; } /* in the top bar */
+  header.top .search { position: static; flex: 1; min-width: 0; max-width: 200px; margin: 0 0 0 auto; }
+  header.top .search input { font-size: 16px; } /* smaller, and iOS zooms the page when the box is tapped */
+  header.top .found { left: 8px; right: 8px; width: auto; max-height: 60vh; }
+  #main h3 { scroll-margin-top: 64px; }
+}

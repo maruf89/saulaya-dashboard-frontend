@@ -117,3 +117,12 @@ assert.deepStrictEqual(page([{ id: '102', ingredient_id: 2 }, { id: '101', ingre
 assert.deepStrictEqual(page([]), { remove: [101, 102], add: [] });
 assert.throws(() => page([{ id: '101', ingredient_id: null }]), /no ingredient/); // refused before anything is deleted
 console.log('ordered list ok');
+
+// profit of one sale line: paid less materials; "after" also less labour. A gift only costs; unknown stays unknown
+const { lineProfit } = require('./recipe.js');
+const cost = { quantity: 2, materials: 1.5, labour: 0.5 };
+assert.deepStrictEqual(lineProfit(cost, 10), { materials: 3, profit: 7, after: 6 });
+assert.deepStrictEqual(lineProfit({ ...cost, gift: true }, null), { materials: 3, profit: -3, after: -4 });
+assert.strictEqual(lineProfit(cost, null), null); // sold without a price
+assert.strictEqual(lineProfit({ ...cost, materials: null }, 10), null); // incomplete recipe
+console.log('line profit ok');

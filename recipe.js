@@ -97,6 +97,12 @@ function salesOf(rows) {
   return [...sales.values()].reverse();
 }
 // the ingredient list for a label: each ingredient of the recipe once, largest amount first
+// What one line of a saved sale made (a gift only costs). null when it cannot be known: its recipe is incomplete, or it has no price.
+function lineProfit(l, total) {
+  if (l.materials == null || l.labour == null || (!l.gift && total == null)) return null;
+  const materials = l.quantity * l.materials, profit = (total || 0) - materials;
+  return { materials, profit, after: profit - l.quantity * l.labour };
+}
 // shortcut: grams and millilitres are compared as plain numbers (never converted), so the list stays editable
 function labelOrder(lines) {
   const sum = new Map();
@@ -113,4 +119,4 @@ function replaceList(rows, existing, key, order) {
     && Object.entries(w.row).every(([k, v]) => String(v) === String(existing[i][k])));
   return same ? { remove: [], add: [] } : { remove: existing.map(e => e.id), add: want.map(w => w.row) };
 }
-if (typeof module !== 'undefined') module.exports = { replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
+if (typeof module !== 'undefined') module.exports = { lineProfit, replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };

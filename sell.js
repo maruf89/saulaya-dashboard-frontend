@@ -54,6 +54,10 @@ async function salePage(id) {
   const [sale, stock, selling] = await Promise.all([api('/saulaya/sell/order/' + encodeURIComponent(id)), api('/saulaya/sell/stock'), api('/saulaya/sell/skus')]);
   const d = sale.data, names = Object.fromEntries([...stock, ...selling].map(s => [s.sku, skuLabel(s)])); // made-to-order items are not on the stock list
   const total = l => l.gift || l.price == null ? null : round2(l.quantity * l.price * (1 - d.discount / 100));
+  const costs = d.items.some(l => l.materials !== undefined); // the API sends costs to editors only
+  const made = costs ? d.items.map(l => lineProfit(l, total(l))) : [];
+  const sum = k => made.some(Boolean) ? eur.format(round2(made.reduce((a, m) => a + (m ? m[k] : 0), 0))) : '—';
+  const money = (m, k) => h('td', { class: 'num' + (m && m[k] < 0 ? ' neg' : '') }, m ? eur.format(round2(m[k])) : '—');
   const requestId = newId();
   const del = async () => {
     if (!confirm(`Delete ${sale.sale_id}? It is removed from the sales and logged.`)) return;
@@ -72,10 +76,15 @@ async function salePage(id) {
   return [h('h2', {}, h('a', { class: 'crumb', href: '#/sales' }, 'Sales'), ' › ', sale.sale_id),
     d.pending ? h('div', { class: 'banner' }, h('span', {}, 'Pending order: stock held, not in the sales figures yet.'), h('button', { class: 'primary', type: 'button', onclick: done }, 'Mark done')) : '',
     h('div', { class: 'stats' }, tile('Total', eur.format(round2(d.items.reduce((a, l) => a + (total(l) || 0), 0))), 'strong'),
+      costs ? [tile('Profit before labour', sum('profit')), tile('Profit after labour', sum('after'))] : '',
       tile('Date', d.date), tile('Channel', d.channel), d.discount ? tile('Discount', d.discount + '%') : ''),
-    h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'))),
-      h('tbody', {}, d.items.map(l => h('tr', {}, h('td', {}, l.sku == null ? l.description : names[l.sku] || l.sku), h('td', { class: 'num' }, l.quantity),
-        h('td', { class: 'num' }, l.gift ? 'gift' : l.price == null ? 'no price' : eur.format(l.price)), h('td', { class: 'num' }, total(l) == null ? '' : eur.format(total(l)))))))),
+    h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'),
+      costs ? ['Materials', 'Profit', 'After labour'].map(t => h('th', { class: 'num' }, t)) : '')),
+      h('tbody', {}, d.items.map((l, i) => h('tr', {}, h('td', {}, l.sku == null ? l.description : linkTo('skus', l.sku, names[l.sku] || l.sku)), h('td', { class: 'num' }, l.quantity),
+        h('td', { class: 'num' }, l.gift ? 'gift' : l.price == null ? 'no price' : eur.format(l.price)), h('td', { class: 'num' }, total(l) == null ? '' : eur.format(total(l))),
+        costs ? [money(made[i], 'materials'), money(made[i], 'profit'), money(made[i], 'after')] : ''))))),
+    costs ? h('p', { class: 'hint' }, 'Materials are what the ingredients, jar and label cost when it was sold. After labour also takes off the making time.'
+      + (made.includes(null) ? ' Lines shown as — have no price or an incomplete recipe, and are left out.' : '')) : '',
     d.notes ? h('p', {}, d.notes) : '',
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: () => { location.hash = '#/sell?edit=' + encodeURIComponent(sale.sale_id); } }, 'Edit in Sell'),
       h('span', { class: 'sp' }), h('button', { class: 'danger', type: 'button', onclick: del }, 'Delete'))];
@@ -568,7 +577,7 @@ async function reportPage() {
     } catch (e) { say(msg, e.message, 'err'); }
   }
   const grid = (head, rows) => h('div', { class: 'tw', style: 'margin-top:6px' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),
-    h('tbody', {}, rows.map(r => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, String(c))))))));
+    h('tbody', {}, rows.map(r => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, c instanceof Node ? c : String(c))))))));
   // Money in against money out for the same dates, then the purchases themselves.
   function spending(r, bought) {
     const all = r.from === ALL_TIME, list = bought.filter(p => all || inPeriod(p.purchased_on, r.from, r.to));
@@ -588,19 +597,30 @@ async function reportPage() {
       table(sales, canOpen('sales') ? s => `#/sales/${encodeURIComponent(s.sale_id)}` : null));
   }
   function render(r, bought) {
-    const s = r.summary, notes = [];
+    const s = r.summary, notes = [], costs = 'profit' in s; // editors only
+    const head = h_ => costs ? [...h_, 'Profit', 'After labour'] : h_;
+    const worth = v => v == null ? '—' : eur.format(v);
+    const line = (cells, o) => costs ? [...cells, worth(o.profit), worth(o.after_labour)] : cells;
+    if (costs) notes.push('Profit is what was paid less materials at their cost when sold; “after labour” also takes off the making time.'
+      + (r.mode === 'time_entered' ? ' Gifts are not counted with a time of day.' : ' What was given away is taken off the totals.'));
+    const fill = async () => {
+      try { await api('/saulaya/fill-costs', { method: 'POST', body: {} }); await run(); note('Filled in where the recipe is now complete'); } catch (e) { note(e.message, true); }
+    };
+    const uncosted = s.uncosted_lines ? h('p', { class: 'hint' }, `${s.uncosted_lines} line(s) were sold or given while their recipe was incomplete: left out of the profit. Complete the recipe, then `,
+      h('button', { type: 'button', onclick: fill }, 'Fill in at today’s costs')) : '';
     if (r.mode === 'time_entered') notes.push('Matched by time entered, not sale date.');
     if (s.unpriced_lines) notes.push(`${s.unpriced_lines} line(s) have no price: counted in units, not in revenue.`);
     if (r.truncated) notes.push('Very large period: the CSV holds the first 20,000 lines only.');
     out.replaceChildren(...[bought ? h('div', { class: 'card' }, spending(r, bought)) : '', h('div', { class: 'card' },
       h('h3', { style: 'margin-top:0' }, (r.from === ALL_TIME ? 'All time → ' + r.to : r.from + (r.to !== r.from ? ' → ' + r.to : '')) + (r.from_time || r.to_time ? ` (${r.from_time || '00:00'}–${r.to_time || '23:59'})` : '')),
       h('div', { class: 'stats' }, tile('Net revenue', eur.format(s.net)), tile('Orders', s.orders), tile('Units', s.units), tile('Average order', eur.format(s.avg_order)),
+        costs ? [tile('Profit before labour', worth(s.profit), s.profit < 0 ? 'bad' : 'strong'), tile('Profit after labour', worth(s.after_labour), s.after_labour < 0 ? 'bad' : 'strong')] : '',
         tile('Before discounts', eur.format(s.gross)), tile('Discounts given', eur.format(s.discount)), s.gifted_units == null ? '' : tile('Gifted units', s.gifted_units)),
-      notes.map(n => h('p', { class: 'hint' }, n)),
+      notes.map(n => h('p', { class: 'hint' }, n)), uncosted,
       !s.orders ? h('p', { class: 'muted' }, 'No sales in this period.') : [
-        section('By product', grid(['Product', 'Units', 'Net'], r.by_product.map(p => [p.size ? `${p.name} (${p.size})` : p.name, p.units, eur.format(p.net)]))),
-        section('By channel', grid(['Channel', 'Orders', 'Net'], r.by_channel.map(c => [c.channel, c.orders, eur.format(c.net)]))),
-        section('By day', grid(['Day', 'Orders', 'Net'], r.by_day.map(d => [d.day, d.orders, eur.format(d.net)]))),
+        section('By product', grid(head(['Product', 'Units', 'Net']), r.by_product.map(p => line([linkTo('skus', p.sku, p.size ? `${p.name} (${p.size})` : p.name), p.units, eur.format(p.net)], p)))),
+        section('By channel', grid(head(['Channel', 'Orders', 'Net']), r.by_channel.map(c => line([c.channel, c.orders, eur.format(c.net)], c)))),
+        section('By day', grid(head(['Day', 'Orders', 'Net']), r.by_day.map(d => line([d.day, d.orders, eur.format(d.net)], d)))),
         salesList(r),
         h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => downloadCsv(last) }, 'Download CSV'))],
       canOpen('sales') ? h('p', {}, h('a', { href: '#/sales' }, 'All sales, including pending orders →')) : '')].filter(Boolean));
@@ -620,7 +640,8 @@ async function reportPage() {
 // Semicolon-separated, comma decimals, UTF-8 with BOM: opens correctly in French Excel
 function downloadCsv(r) {
   if (!r) return;
-  const cols = ['sale_id', 'date', 'created_at', 'sku', 'product', 'size', 'quantity', 'unit_price', 'discount_pct', 'line_total', 'channel', 'notes'];
+  const cols = ['sale_id', 'date', 'created_at', 'sku', 'product', 'size', 'quantity', 'unit_price', 'discount_pct', 'line_total', 'channel', 'notes',
+    ...('profit' in r.summary ? ['cost_materials', 'cost_labour', 'profit', 'profit_after_labour'] : [])];
   const cell = v => {
     let s = typeof v === 'number' ? String(v).replace('.', ',') : String(v ?? '');
     if (/^[=+\-@]/.test(s) && typeof v !== 'number') s = "'" + s; // a cell that starts like a formula stays text
