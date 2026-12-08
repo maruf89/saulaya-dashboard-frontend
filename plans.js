@@ -74,7 +74,7 @@ async function plansPage(id) {
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'Batches'), h('span', { class: 'sp' }), editor ? planBtn : ''),
     editor && planDrafts.get('new') ? h('p', {}, h('a', { href: '#/plans/new' }, 'Continue the unsaved plan →')) : '',
     open.length ? list(open) : h('p', { class: 'muted' }, 'No open plans.'),
-    completed.length ? h('details', { class: 'fold' }, h('summary', {}, `Completed plans (${completed.length})`), list(completed)) : '',
+    completed.length ? section('Completed plans', list(completed), { open: false, head: h('h3', {}, `Completed plans (${completed.length})`) }) : '',
     ...extras];
 }
 

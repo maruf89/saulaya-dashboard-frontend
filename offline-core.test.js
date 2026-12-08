@@ -14,7 +14,7 @@ assert.deepStrictEqual(changedFields({ a: 1 }, { a: 1, extra: 'new' }), { extra:
 for (const [m, p] of [['POST', '/files'], ['POST', '/saulaya/plans/12/make'], ['POST', '/saulaya/plans/12/complete'], ['POST', '/saulaya/users'],
   ['PATCH', '/saulaya/users/abc'], ['POST', '/saulaya/site/publish'], ['POST', '/saulaya/site/preview'], ['PUT', '/saulaya/plugins/label-layout/settings'],
   ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login'],
-  ['POST', '/saulaya/plans'], ['POST', '/saulaya/make-batch'], ['PUT', '/saulaya/site/menus'], ['POST', '/saulaya/site/entries'],
+  ['POST', '/saulaya/plans'], ['POST', '/saulaya/make-batch'], ['POST', '/saulaya/make-blend'], ['PUT', '/saulaya/site/menus'], ['POST', '/saulaya/site/entries'],
   ['POST', '/saulaya/sell/delete-order'], ['POST', '/saulaya/sell/done-order'], ['POST', '/saulaya/sell/edit-order'], ['POST', '/saulaya/sell/order']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
 for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['PUT', '/saulaya/plans/12'],
   ['GET', '/files/abc'], ['PUT', '/saulaya/plans/12'], ['POST', '/saulaya/plans/12/notes'], ['GET', '/saulaya/users'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
