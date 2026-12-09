@@ -103,6 +103,14 @@ function lineProfit(l, total) {
   const materials = l.quantity * l.materials, profit = (total || 0) - materials;
   return { materials, profit, after: profit - l.quantity * l.labour };
 }
+// "Dandelion coffee (50 g)" for each SKU; two that would read the same also show their code, so a list can tell them apart.
+function skuNames(skus, products) {
+  const product = Object.fromEntries(products.map(p => [p.product_id, p.name]));
+  const label = k => product[k.product_id] ? `${product[k.product_id]}${k.size_unit && k.size_value != null ? ` (${Number(k.size_value)} ${k.size_unit})` : ''}` : k.sku;
+  const seen = {};
+  for (const k of skus) seen[label(k)] = (seen[label(k)] || 0) + 1;
+  return Object.fromEntries(skus.map(k => [k.sku, seen[label(k)] > 1 ? `${label(k)} · ${k.sku}` : label(k)]));
+}
 // shortcut: grams and millilitres are compared as plain numbers (never converted), so the list stays editable
 function labelOrder(lines) {
   const sum = new Map();
@@ -119,4 +127,4 @@ function replaceList(rows, existing, key, order) {
     && Object.entries(w.row).every(([k, v]) => String(v) === String(existing[i][k])));
   return same ? { remove: [], add: [] } : { remove: existing.map(e => e.id), add: want.map(w => w.row) };
 }
-if (typeof module !== 'undefined') module.exports = { lineProfit, replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
+if (typeof module !== 'undefined') module.exports = { skuNames, lineProfit, replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };

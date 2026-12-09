@@ -34,8 +34,22 @@ function cell(c, v, row) {
   return fmt(v);
 }
 
+const PRODUCT_NAMES = '/items/product_translations?limit=-1&filter[lang][_eq]=en&fields=product_id,name';
+// What SKUs, products and categories are called, read again on each page. Where a name is unknown, the code shows.
+let names = {};
+const nameOf = (page, id) => names[page]?.[id] || id;
+const NAME_URLS = [PRODUCT_NAMES, '/items/category_translations?limit=-1&filter[lang][_eq]=en&fields=category_id,name', '/items/skus?limit=-1&fields=sku,product_id,size_value,size_unit'];
+async function loadNames() {
+  if (!canOpen('skus')) { // they get SKU names from the stock list
+    const stock = await api('/saulaya/sell/stock').catch(() => []);
+    names = { skus: Object.fromEntries(stock.map(s => [s.sku, skuLabel(s)])) };
+    return;
+  }
+  const [products, cats, skus] = await Promise.all(NAME_URLS.map(u => api(u).catch(() => [])));
+  names = { products: Object.fromEntries(products.map(p => [p.product_id, p.name])), categories: Object.fromEntries(cats.map(c => [c.category_id, c.name])), skus: skuNames(skus, products) };
+}
 // A SKU or name shown away from its own page links to it, for whoever may open that page. A supplier is only known by name.
-const linkTo = (page, id, text = id) => id == null || id === '' || !canOpen(page) ? text
+const linkTo = (page, id, text = nameOf(page, id)) => id == null || id === '' || !canOpen(page) ? text
   : h('a', { href: `#/${page}/${page === 'suppliers' ? '~' : ''}${encodeURIComponent(id)}`, onclick: e => e.stopPropagation() }, text);
 // table columns that always name another record
 const COLUMN_PAGE = { sku: 'skus', product_id: 'products', category_id: 'categories', supplier: 'suppliers' };
@@ -217,8 +231,20 @@ const recipeSkus = async () => new Set((await api('/items/recipes?limit=-1&field
 async function productSkus(id) {
   const rows = await api(`/items/skus?limit=-1&sort=sku&fields=sku,size_value,size_unit,price,status&filter[product_id][_eq]=${encodeURIComponent(id)}`);
   await TABLES.skus.enrich(rows); // the recipe column
-  return [h('h3', {}, 'SKUs'), table(rows, r => `#/skus/${encodeURIComponent(r.sku)}`),
+  return [h('h3', {}, 'SKUs'), table(rows, r => `#/skus/${encodeURIComponent(r.sku)}`, { codes: ['sku'] }),
     h('p', {}, h('button', { type: 'button', onclick: () => { location.hash = `#/skus/new?product_id=${encodeURIComponent(id)}`; } }, '+ Add SKU'))];
+}
+
+// The sales this SKU is on, newest first, with where each was sold. Gifts are not sales lines, so they are not here.
+async function skuSales(sku) {
+  const [lines, sales] = await Promise.all([view('sale_line_totals'), api('/items/sales?limit=-1&fields=sale_id,channel,pending')]).catch(() => []);
+  if (!lines) return h('p', { class: 'muted' }, 'Sales of this SKU need a connection.');
+  const of = Object.fromEntries(sales.map(s => [s.sale_id, s]));
+  const rows = lines.filter(l => l.sku === sku).sort((a, b) => new Date(b.sold_at) - new Date(a.sold_at) || b.id - a.id)
+    .map(l => ({ sale_id: l.sale_id, sold_at: l.sold_at, channel: of[l.sale_id]?.channel, quantity: l.quantity, total: l.line_total, status: of[l.sale_id]?.pending ? 'pending order' : '' }));
+  const sold = rows.filter(r => !r.status).reduce((a, r) => a + Number(r.quantity), 0);
+  return section('Sales of this SKU', rows.length ? table(rows, r => `#/sales/${encodeURIComponent(r.sale_id)}`) : h('p', { class: 'muted' }, 'Not sold yet.'),
+    { open: rows.length <= 10, head: h('h3', {}, `Sales of this SKU (${sold} sold)`) });
 }
 
 // a yes/no column of a list, shown as a word only when it needs attention
@@ -269,19 +295,19 @@ const TABLES = {
     deleteWarn: 'The units leave the stock. Ingredients the batch already took out are not put back.',
   },
   skus: {
-    title: 'SKUs', pk: 'sku', sort: 'sku',
+    title: 'SKUs', pk: 'sku', sort: 'sku', panelAfter: true,
     enrich: async rows => { const have = await recipeSkus(); rows.forEach(r => { r.recipe = recipeLink(r.sku, have.has(r.sku)); }); },
-    panel: async sku => [h('p', {}, recipeLink(sku, (await recipeSkus()).has(sku))),
+    panel: async sku => [h('p', {}, recipeLink(sku, (await recipeSkus()).has(sku))), await skuSales(sku),
       await picturePanel((await api('/items/skus/' + encodeURIComponent(sku) + '?fields=product_id')).product_id, sku)],
     list: ['sku', 'product_id', 'size_value', 'size_unit', 'price', 'status'],
     fields: [f('sku'), f('product_id', 'ref', { ref: ['products', 'id', 'id'] }), f('size_value', 'n'), sel('size_unit', ['ml', 'g', 'unit']),
       f('price', 'n', { unit: '€' }), sel('status', STATUS), f('low_stock_at', 'n'),
       { ...ingRef('takes_ingredient_id', 'made to order from', { kind: 'ingredient' }, 'no: it is kept in stock'), hint: 'for a drink sold by the cup: the blend of the whole recipe (create it on the product’s page)' },
-      f('takes_amount', 'n', { l: 'amount per unit sold', hint: 'in g or ml, e.g. 4.2 (grams of blend in one 300 ml cup). The size above is the drink’s; the cup is the container on its recipe' })],
+      f('takes_amount', 'n', { l: 'amount per unit sold', when: 'takes_ingredient_id', hint: 'in g or ml, e.g. 4.2 (grams of blend in one 300 ml cup). The size above is the drink’s; the cup is the container on its recipe' })],
     defaults: () => ({ currency: '€', status: 'draft', low_stock_at: 3 }),
   },
   products: {
-    title: 'Products', pk: 'id', sort: 'sort_order,id', order: 'sort_order', panel: async id => [await productSkus(id), await productBlend(id), await picturePanel(id)],
+    title: 'Products', pk: 'id', sort: 'sort_order,id', order: 'sort_order', panelAfter: true, panel: async id => [await productSkus(id), await productBlend(id), await picturePanel(id)],
     intro: h('a', { href: '#/skus' }, 'All SKUs →'),
     list: ['id', 'category_id', 'status', 'sort_order'], enrich: productNames,
     fields: [f('id'), f('category_id', 'ref', { ref: ['categories', 'id', 'id'] }), sel('status', STATUS), f('on_website', 'b', { l: 'show on the website', hint: 'draft products never show' })],
@@ -398,7 +424,8 @@ function fieldInput(fl, v, ro) {
     case 'sel': el = h('select', {}, fl.required ? '' : blank, fl.opts.map(o => h('option', { value: o, selected: o === v }, o))); break;
     case 'supplier': el = supplierBox(v); break;
     case 'ref': { const [t, val, lab] = fl.ref;
-      const options = list => list.map(o => h('option', { value: o[val], selected: String(o[val]) === String(v) }, o[lab]));
+      const text = o => String(lab === val ? nameOf(t, o[val]) : o[lab]); // a code as label: show the name, and sort by it
+      const options = list => (lab === val ? [...list].sort((a, b) => text(a).localeCompare(text(b))) : list).map(o => h('option', { value: o[val], selected: String(o[val]) === String(v) }, text(o)));
       el = h('select', {}, blank, fl.groups ? Object.entries(fl.groups).map(([kind, label]) => h('optgroup', { label }, options(refCache[refKey(fl)].filter(o => o.kind === kind))))
         : options(refCache[refKey(fl)])); break; }
     case 'file': el = fileBox(v); break;
@@ -493,26 +520,35 @@ const fieldRow = (fl, el) => fl.k === 'notes' ? noteFold(fl, el) : h('label', { 
   fl.hint ? h('small', {}, fl.hint) : '');
 
 // ---------- generic table ----------
+// A read-only table that is one card per row on a phone: each cell takes its column's heading as its label.
+function asCards(wrap) {
+  const heads = [...wrap.querySelectorAll('thead th')].map(th => th.textContent);
+  wrap.querySelectorAll('tbody tr').forEach(tr => { let col = 0; for (const td of tr.children) { td.dataset.label = heads[col] || ''; col += td.colSpan; } });
+  wrap.classList.add('cards');
+  return wrap;
+}
 // Click a header to sort, click again to flip. Sorting reorders the existing rows, so row state survives.
 const sortKey = v => v instanceof Node ? v.textContent : v == null || v === '' ? null : typeof v === 'number' ? v : typeof v === 'boolean' ? +v
   : Array.isArray(v) ? v.join(', ').toLowerCase() : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : String(v).toLowerCase();
 const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true });
 
-// own: columns the row itself opens, so they stay plain. links: { column: row => [page, id] } for columns that are not named above.
-function table(rows, href, { hide = [], drag = false, own = [], links = {} } = {}) {
+// own: columns the row itself opens, so they stay unlinked. codes: columns that keep the code. wrap: long text, shown whole.
+// links: { column: row => [page, id] } for columns that are not named above.
+function table(rows, href, { hide = [], drag = false, own = [], links = {}, codes = [], wrap: wraps = [] } = {}) {
   if (!rows.length) return h('p', { class: 'muted' }, 'Nothing here yet.');
   const cols = Object.keys(rows[0]).filter(c => !hide.includes(c));
   let col = null, dir = 1;
   const num = Object.fromEntries(cols.map(c => [c, rows.some(r => isNum(r[c]))]));
   const ths = cols.map(c => h('th', { class: 'sort' + (num[c] ? ' num' : ''), title: 'Click to sort', onclick: () => sortBy(c) }, lbl(c), h('i', {})));
+  const shown = (c, r) => COLUMN_PAGE[c] && !codes.includes(c) && r[c] ? nameOf(COLUMN_PAGE[c], r[c]) : cell(c, r[c], r);
   const linked = (c, r) => {
     const to = links[c]?.(r) ?? (COLUMN_PAGE[c] && !own.includes(c) ? [COLUMN_PAGE[c], r[c]] : null);
-    return to && r[c] ? linkTo(to[0], to[1], cell(c, r[c], r)) : cell(c, r[c], r);
+    return to && r[c] ? linkTo(to[0], to[1], shown(c, r)) : shown(c, r);
   };
   const body = h('tbody', {}, rows.map((r, i) => {
     const tr = h('tr', href ? { class: 'click', onclick: () => { location.hash = href(r); } } : {},
       drag ? h('td', { class: 'grip', title: 'Drag to reorder', onclick: e => e.stopPropagation() }, '⋮⋮') : '',
-      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : '') + (r._computed?.has(c) ? ' calc' : ''), title: r[c] instanceof Node ? null : cell(c, r[c], r) }, linked(c, r))));
+      cols.map(c => h('td', { class: (num[c] ? 'num' : '') + ((MONEY.has(c) || PCT.has(c)) && Number(r[c]) < 0 ? ' neg' : '') + (r._computed?.has(c) ? ' calc' : '') + (wraps.includes(c) ? ' wrap' : ''), title: r[c] instanceof Node ? null : cell(c, r[c], r) }, linked(c, r))));
     tr._row = r; tr._i = i;
     return tr;
   }));
@@ -520,7 +556,7 @@ function table(rows, href, { hide = [], drag = false, own = [], links = {} } = {
     if (c === null) col = null; else { dir = col === c ? -dir : 1; col = c; }
     body.append(...[...body.children].sort((x, y) => {
       if (col === null) return x._i - y._i;
-      const a = sortKey(x._row[col]), b = sortKey(y._row[col]);
+      const a = sortKey(COLUMN_PAGE[col] ? shown(col, x._row) : x._row[col]), b = sortKey(COLUMN_PAGE[col] ? shown(col, y._row) : y._row[col]);
       if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1; // blanks last, either direction
       return dir * compare(a, b);
     }));
@@ -528,7 +564,7 @@ function table(rows, href, { hide = [], drag = false, own = [], links = {} } = {
     wrap.dispatchEvent(new CustomEvent('sorted', { detail: col !== null }));
   }
   const first = drag ? h('th', { class: 'sort', title: 'Back to manual order', onclick: () => sortBy(null) }) : '';
-  const wrap = h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, first, ths)), body));
+  const wrap = asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, first, ths)), body)));
   return wrap;
 }
 const view = name => api('/saulaya/view/' + name);
@@ -558,7 +594,7 @@ async function listPage(cfg, table_) {
     for (const l of await view('sale_line_totals')) sums[l.sale_id] = (sums[l.sale_id] || 0) + Number(l.line_total);
     rows.forEach(r => { r.total = Math.round((sums[r.sale_id] || 0) * 100) / 100; });
   }
-  const body = table(rows, r => `#/${table_}/${encodeURIComponent(r[cfg.pk])}`, { hide: [...(cfg.order ? [cfg.order] : []), ...(cfg.hide || [])], drag: !!cfg.order, own: [cfg.pk] });
+  const body = table(rows, r => `#/${table_}/${encodeURIComponent(r[cfg.pk])}`, { hide: [...(cfg.order ? [cfg.order] : []), ...(cfg.hide || [])], drag: !!cfg.order, own: [cfg.pk], codes: table_ === 'skus' ? ['sku'] : [] });
   let sorter, sorted = false, filtered = false;
   const syncSorter = () => sorter?.option('disabled', sorted || filtered);
   body.addEventListener('sorted', e => { sorted = e.detail; syncSorter(); });
@@ -589,7 +625,8 @@ async function listPage(cfg, table_) {
   function applyFilter() {
     const q = search.value.toLowerCase(), shown = [];
     body.querySelectorAll('tbody tr').forEach(tr => {
-      tr.hidden = !(tr.textContent.toLowerCase().includes(q) && (!cfg.period || inPeriod(tr._row[cfg.period], from.value, to.value))
+      tr.hidden = !(`${tr.textContent} ${Object.values(tr._row).filter(v => !(v instanceof Node)).join(' ')}`.toLowerCase().includes(q) && // the code behind a name too
+         (!cfg.period || inPeriod(tr._row[cfg.period], from.value, to.value))
         && (!measure.value || MEASURES[measure.value].includes(tr._row.pack_unit)));
       if (!tr.hidden) shown.push(tr._row);
     });
@@ -661,8 +698,8 @@ async function productRecipe(id, isNew) {
     return tr;
   });
   const view_ = h('div', {}, h('p', { class: 'muted' }, `Waste ${Number(product.waste_pct)}%`),
-    read.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Share'), h('th', {}, ''),
-      h('th', { class: 'num' }, 'Reference amount'), drops ? h('th', { class: 'num' }, 'Drops') : '', h('th', {}, ''))), h('tbody', {}, read)))
+    read.length ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Share'), h('th', {}, ''),
+      h('th', { class: 'num' }, 'Reference amount'), drops ? h('th', { class: 'num' }, 'Drops') : '', h('th', {}, ''))), h('tbody', {}, read))))
       : h('p', { class: 'muted' }, 'No recipe yet.'));
   const edit = h('button', { type: 'button', onclick: () => { setEditing(true); } }, 'Edit recipe');
   const setEditing = on => { editor.hidden = !on; view_.hidden = edit.hidden = on; };
@@ -732,9 +769,9 @@ async function recipeLive({ val }) {
     const label = Number(val('label_ingredient_id')) || cats.find(c => c.id === prod?.category_id)?.label_ingredient_id;
     const labels = Number(val('labels_per_unit')) || 0;
     const lid = Number(val('lid_ingredient_id')) || null;
-    needs.replaceChildren(part ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Needed'),
+    needs.replaceChildren(part ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Ingredient'), h('th', { class: 'num' }, 'Needed'),
       drops ? h('th', { class: 'num' }, 'Drops') : '', h('th', { class: 'num' }, 'In stock'), h('th', {}, ''))),
-      h('tbody', {}, part.lines.map(l => row(l.ingredient_id, l.need, u, l.drops)), jar ? row(jar, n, '') : '', lid ? row(lid, n, '') : '', label && labels ? row(label, n * labels, '') : ''))) : '');
+      h('tbody', {}, part.lines.map(l => row(l.ingredient_id, l.need, u, l.drops)), jar ? row(jar, n, '') : '', lid ? row(lid, n, '') : '', label && labels ? row(label, n * labels, '') : '')))) : '');
 
     const ingBatch = full ? full.lines.reduce((a, l) => a + l.need * (per[l.ingredient_id] || 0), 0) : null;
     const missing = [blocked.length && 'ingredient amounts (see above)', full && full.lines.some(l => per[l.ingredient_id] == null) && 'ingredient prices',
@@ -922,8 +959,8 @@ async function ingredientStock(id) {
     total < 0 ? h('p', { class: 'warn' }, 'Below zero: batches used more than was recorded as bought. Count what is there and save it below.') : '',
     h('div', { class: 'card countbox' }, fieldRow({ l: 'Counted now', unit: unit || '' }, counted), fieldRow({ l: 'Note' }, why), save),
     h('details', { open: lines.length > 0 && lines.length <= 10 }, h('summary', {}, `Stock history (${lines.length})`),
-      lines.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What'), h('th', { class: 'num' }, 'Change'), h('th', { class: 'num' }, 'Stock after'), h('th', {}, 'From'), h('th', {}, ''))),
-        h('tbody', {}, lines))) : h('p', { class: 'muted' }, 'Nothing recorded yet.')),
+      lines.length ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What'), h('th', { class: 'num' }, 'Change'), h('th', { class: 'num' }, 'Stock after'), h('th', {}, 'From'), h('th', {}, ''))),
+        h('tbody', {}, lines)))) : h('p', { class: 'muted' }, 'Nothing recorded yet.')),
     h('h3', {}, 'Details'));
 }
 let curLang = 'en', ingCache = {}, dispCache = {}, ingDef = {};
@@ -1034,7 +1071,7 @@ async function recordPage(cfg, table_, id) {
   async function onSave(ev) {
     ev.preventDefault();
     const data = {};
-    cfg.fields.forEach((fl, i) => { if (!els[i].disabled) data[fl.k] = readField(fl, els[i]); });
+    cfg.fields.forEach((fl, i) => { if (!els[i].disabled) data[fl.k] = fl.when && !source(fl).value ? null : readField(fl, els[i]); });
     Object.assign(data, cfg.fixed);
     const called = data.name || data.nameen; // shown in the list of changes waiting to sync
     try {
@@ -1067,6 +1104,12 @@ async function recordPage(cfg, table_, id) {
   // one language at a time: English by default, the picker shows the others only when chosen
   const hasLang = kids.some(k => k.tabs || expand(k.fields).some(fl => fl.lang));
   let formEl;
+  const source = fl => els[cfg.fields.findIndex(x => x.k === fl.when)];
+  const shownFields = cfg.fields.map((fl, i) => {
+    const row = fieldRow(fl, els[i]);
+    if (fl.when) { const show = () => { row.hidden = !source(fl).value; }; source(fl).addEventListener('input', show); source(fl).addEventListener('change', show); show(); }
+    return row;
+  });
   const setLang = lang => { curLang = lang; formEl.querySelectorAll('[data-lang]').forEach(e => { e.hidden = e.dataset.lang !== lang; }); formEl.querySelectorAll('.ing').forEach(paintRow); };
   const filled = lang => [...formEl.querySelectorAll(`[data-lang="${lang}"] input, [data-lang="${lang}"] textarea`)]
     .some(e => e.type !== 'checkbox' && e.value.trim());
@@ -1074,10 +1117,11 @@ async function recordPage(cfg, table_, id) {
     LANGS.map(l => h('option', { value: l }, LANG_NAMES[l])));
   const refreshPicker = () => [...picker.options].forEach(o => { o.textContent = LANG_NAMES[o.value] + (filled(o.value) ? '' : ' · empty'); });
   formEl = h('form', { onsubmit: onSave, oninput: () => { formEl.dataset.dirty = '1'; refreshPicker(); } },
-    panel,
-    h('div', { class: 'card' }, h('div', { class: 'grid' }, cfg.fields.map((fl, i) => fieldRow(fl, els[i])))),
+    cfg.panelAfter ? '' : panel,
+    h('div', { class: 'card' }, h('div', { class: 'grid' }, shownFields)),
     recipe ? recipe.el : '',
     kids.map((kid, i) => section(kid.title, boxes[i])),
+    cfg.panelAfter ? panel : '',
     h('div', { class: 'actions' },
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { type: 'button', onclick: () => { location.hash = `#/${table_}`; } }, 'Cancel'),
@@ -1114,14 +1158,14 @@ async function overviewPage() {
     section('Low on stock', low.length ? table(low.map(r => ({ sku: r.sku, on_hand: r.on_hand, low_stock_at: r.low_stock_at })), full ? r => `#/skus/${encodeURIComponent(r.sku)}` : null)
       : h('p', { class: 'muted' }, 'Every SKU is above its low-stock level.')),
     full ? [section('Ingredients and supplies to restock', [h('p', { class: 'hint' }, 'Below the level set on the item, or else less than one batch of a live SKU needs. Items ordered as needed never show.'),
-      restock.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'On hand', 'Warn below', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
+      restock.length ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Item', 'On hand', 'Warn below', 'For', 'Restock'].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '' }, t)))),
         h('tbody', {}, restock.map(r => h('tr', {}, h('td', {}, linkTo('ingredients', r.id, r.name)), h('td', { class: 'num neg' }, amt(r.on_hand_base, r.unit)),
           h('td', { class: 'num' }, r.restock_at != null ? amt(r.restock_at, r.unit) : ['one batch: ', amt(r.need_base, r.unit)]),
-          h('td', {}, (r.skus || []).flatMap((s, i) => [i ? ', ' : '', linkTo('skus', s)])), h('td', {}, r.supplier ? [linkTo('suppliers', r.supplier), ' · '] : '', webUrl(r.link) ? h('a', { href: webUrl(r.link), target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
-            : h('a', { href: `#/ingredients/${r.id}` }, 'add link')))))))
+          h('td', { class: 'wrap' }, (r.skus || []).flatMap((s, i) => [i ? ', ' : '', linkTo('skus', s)])), h('td', {}, r.supplier ? [linkTo('suppliers', r.supplier), ' · '] : '', webUrl(r.link) ? h('a', { href: webUrl(r.link), target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
+            : h('a', { href: `#/ingredients/${r.id}` }, 'add link'))))))))
         : h('p', { class: 'muted' }, 'Nothing is low.')]),
       section('Recipes needing attention', table(gaps.map(g => ({ sku: g.sku, status: g.status, missing: g.missing })),
-        r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`, { own: ['sku'] }))] : '',
+        r => have.has(r.sku) ? `#/recipes/${encodeURIComponent(r.sku)}` : `#/recipes/new?sku=${encodeURIComponent(r.sku)}`, { own: ['sku'], wrap: ['missing'] }))] : '',
     h('p', {}, h('a', { href: '#/stock' }, 'Stock for every SKU →')),
     full ? section('Ingredient and supply stock', table(ing.map(r => ({ id: r.id, name: r.name, on_hand: amt(r.on_hand_base, r.unit) })), r => `#/ingredients/${r.id}`, { hide: ['id'] }),
       { open: false, head: h('h3', {}, `Ingredient and supply stock (${stocked.length} of ${ing.length} have stock recorded)`) }) : ''];
@@ -1192,7 +1236,7 @@ async function historyPage() {
     const q = e.target.value.toLowerCase(); [...body.children].forEach(t => { t.hidden = !t.textContent.toLowerCase().includes(q); }); } });
   return [h('div', { class: 'bar' }, h('h2', { style: 'margin:0' }, 'History'), search),
     h('p', { class: 'muted' }, 'The latest 300 changes. Revert puts the old values back (and is itself recorded). Sales from Sell have no Revert: open the sale to change it.'),
-    rows.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Table', 'Record', 'Change', ''].map(t => h('th', {}, t)))), body)) : h('p', { class: 'muted' }, 'No changes recorded yet.')];
+    rows.length ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Table', 'Record', 'Change', ''].map(t => h('th', {}, t)))), body))) : h('p', { class: 'muted' }, 'No changes recorded yet.')];
 }
 
 // ---------- shell and routing ----------
@@ -1214,6 +1258,7 @@ async function route() {
   const main = $('#main');
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
+    await loadNames();
     const cfg = TABLES[name];
     const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
       : name === 'web' ? await webPage(id, location.hash.slice(2).split('?')[0].split('/')[2]) : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
@@ -1246,7 +1291,6 @@ function openFound(href) {
   const title = new URLSearchParams(href.split('?')[1]).get('section');
   if (title) jumpTo(title, navId); else scrollTo(0, 0);
 }
-const PRODUCT_NAMES = '/items/product_translations?limit=-1&filter[lang][_eq]=en&fields=product_id,name';
 // what the search can find: the pages this person may open, their sections, and for editors every SKU
 async function searchEntries(groups, early) {
   const name = {}, entries = [];
@@ -1307,7 +1351,7 @@ async function shell() {
   mountOfflineBar();
   route();
   Offline.prefetch([...Object.entries(TABLES).filter(([n, c]) => Array.isArray(c.list) && canOpen(n)).map(([n, c]) => listUrl(c, n)),
-    ...(canOpen('skus') ? [PRODUCT_NAMES] : [])]).catch(() => {}); // the names the search shows for SKUs
+    ...(canOpen('skus') ? NAME_URLS : [])]).catch(() => {}); // the names the search shows for SKUs
 }
 function noConnectionScreen() {
   $('#app').replaceChildren(h('div', { class: 'card login' }, h('h2', {}, 'Saulaya'),

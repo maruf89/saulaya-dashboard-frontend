@@ -103,10 +103,10 @@ async function entryList(type) {
   return [h('div', { class: 'bar' }, h('h2', {}, type === 'post' ? 'Posts' : 'Pages'), h('span', { class: 'sp' }),
     wbtn(type === 'post' ? '+ New post' : '+ New page', () => { location.hash = `#/web/${type}/new`; }, { class: 'primary' })),
   publishBar(),
-  rows.length ? h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Title', 'Status', 'Date', 'Languages'].map(t => h('th', {}, t)))),
+  rows.length ? asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['Title', 'Status', 'Date', 'Languages'].map(t => h('th', {}, t)))),
     h('tbody', {}, rows.map(e => h('tr', { class: 'click', onclick: () => { location.hash = `#/web/${type}/${e.id}`; } },
       h('td', {}, h('a', { href: `#/web/${type}/${e.id}` }, e.t.en?.title || '(untitled)')), h('td', {}, state(e)),
-      h('td', {}, e.published_at ? when(new Date(e.published_at)) : ''), h('td', {}, WEB_LANGS.filter(l => e.t[l]).map(l => l.toUpperCase()).join(' '))))))) : h('p', { class: 'muted' }, 'Nothing here yet.')];
+      h('td', {}, e.published_at ? when(new Date(e.published_at)) : ''), h('td', {}, WEB_LANGS.filter(l => e.t[l]).map(l => l.toUpperCase()).join(' ')))))))) : h('p', { class: 'muted' }, 'Nothing here yet.')];
 }
 
 // ---------- editor ----------

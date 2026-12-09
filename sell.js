@@ -77,12 +77,12 @@ async function salePage(id) {
     d.pending ? h('div', { class: 'banner' }, h('span', {}, 'Pending order: stock held, not in the sales figures yet.'), h('button', { class: 'primary', type: 'button', onclick: done }, 'Mark done')) : '',
     h('div', { class: 'stats' }, tile('Total', eur.format(round2(d.items.reduce((a, l) => a + (total(l) || 0), 0))), 'strong'),
       costs ? [tile('Profit before labour', sum('profit')), tile('Profit after labour', sum('after'))] : '',
-      tile('Date', d.date), tile('Channel', d.channel), d.discount ? tile('Discount', d.discount + '%') : ''),
-    h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'),
+      tile('Date', d.date, 'nowrap'), tile('Channel', d.channel), d.discount ? tile('Discount', d.discount + '%') : ''),
+    asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Line total'),
       costs ? ['Materials', 'Profit', 'After labour'].map(t => h('th', { class: 'num' }, t)) : '')),
       h('tbody', {}, d.items.map((l, i) => h('tr', {}, h('td', {}, l.sku == null ? l.description : linkTo('skus', l.sku, names[l.sku] || l.sku)), h('td', { class: 'num' }, l.quantity),
         h('td', { class: 'num' }, l.gift ? 'gift' : l.price == null ? 'no price' : eur.format(l.price)), h('td', { class: 'num' }, total(l) == null ? '' : eur.format(total(l))),
-        costs ? [money(made[i], 'materials'), money(made[i], 'profit'), money(made[i], 'after')] : ''))))),
+        costs ? [money(made[i], 'materials'), money(made[i], 'profit'), money(made[i], 'after')] : '')))))),
     costs ? h('p', { class: 'hint' }, 'Materials are what the ingredients, jar and label cost when it was sold. After labour also takes off the making time.'
       + (made.includes(null) ? ' Lines shown as — have no price or an incomplete recipe, and are left out.' : '')) : '',
     d.notes ? h('p', {}, d.notes) : '',
@@ -576,8 +576,8 @@ async function reportPage() {
       last = report; say(msg, ''); render(last, bought);
     } catch (e) { say(msg, e.message, 'err'); }
   }
-  const grid = (head, rows) => h('div', { class: 'tw', style: 'margin-top:6px' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),
-    h('tbody', {}, rows.map(r => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, c instanceof Node ? c : String(c))))))));
+  const grid = (head, rows) => asCards(h('div', { class: 'tw', style: 'margin-top:6px' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),
+    h('tbody', {}, rows.map(r => h('tr', {}, r.map((c, i) => h('td', { class: i ? 'num' : '' }, c instanceof Node ? c : String(c)))))))));
   // Money in against money out for the same dates, then the purchases themselves.
   function spending(r, bought) {
     const all = r.from === ALL_TIME, list = bought.filter(p => all || inPeriod(p.purchased_on, r.from, r.to));
@@ -606,8 +606,8 @@ async function reportPage() {
     const fill = async () => {
       try { await api('/saulaya/fill-costs', { method: 'POST', body: {} }); await run(); note('Filled in where the recipe is now complete'); } catch (e) { note(e.message, true); }
     };
-    const uncosted = s.uncosted_lines ? h('p', { class: 'hint' }, `${s.uncosted_lines} line(s) were sold or given while their recipe was incomplete: left out of the profit. Complete the recipe, then `,
-      h('button', { type: 'button', onclick: fill }, 'Fill in at today’s costs')) : '';
+    const uncosted = s.uncosted_lines ? [h('p', { class: 'hint' }, `${s.uncosted_lines} line(s) were sold or given while their recipe was incomplete, so they are left out of the profit. Once the recipe is complete, fill them in.`),
+      h('p', {}, h('button', { type: 'button', onclick: fill }, 'Fill in at today’s costs'))] : '';
     if (r.mode === 'time_entered') notes.push('Matched by time entered, not sale date.');
     if (s.unpriced_lines) notes.push(`${s.unpriced_lines} line(s) have no price: counted in units, not in revenue.`);
     if (r.truncated) notes.push('Very large period: the CSV holds the first 20,000 lines only.');

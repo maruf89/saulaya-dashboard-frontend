@@ -126,3 +126,9 @@ assert.deepStrictEqual(lineProfit({ ...cost, gift: true }, null), { materials: 3
 assert.strictEqual(lineProfit(cost, null), null); // sold without a price
 assert.strictEqual(lineProfit({ ...cost, materials: null }, 10), null); // incomplete recipe
 console.log('line profit ok');
+
+// SKUs read as product and size; two that would read alike keep their codes apart
+const { skuNames } = require('./recipe.js');
+assert.deepStrictEqual(skuNames([{ sku: 'a', product_id: 'p', size_value: '50.0', size_unit: 'g' }, { sku: 'b', product_id: 'p', size_value: 300, size_unit: 'ml' }, { sku: 'c', product_id: 'p', size_value: 300, size_unit: 'ml' }, { sku: 'd', product_id: 'x' }],
+  [{ product_id: 'p', name: 'Coffee' }]), { a: 'Coffee (50 g)', b: 'Coffee (300 ml) · b', c: 'Coffee (300 ml) · c', d: 'd' });
+console.log('sku names ok');

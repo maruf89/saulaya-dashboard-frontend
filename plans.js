@@ -226,10 +226,10 @@ async function planPage(id) {
         links ? h('td', {}, l?.supplier ? [linkTo('suppliers', l.supplier), ' · '] : '', buy ? h('a', { href: buy, target: '_blank', rel: 'noopener noreferrer' }, 'Buy ↗')
           : h('a', { href: `#/ingredients/${r.ingredient_id}` }, 'add link')) : '');
     };
-    totals.replaceChildren(h('div', { class: 'tw' }, h('table', {},
+    totals.replaceChildren(asCards(h('div', { class: 'tw' }, h('table', {},
       h('thead', {}, h('tr', {}, ['Material', 'Whole plan', 'Still to make', 'In stock', 'Short', ...(links ? ['Buy'] : [])].map((c, i) => h('th', { class: i > 0 && i < 5 ? 'num' : '' }, c)))),
       h('tbody', {}, t.rows.map(line), h('tr', {}, h('td', {}, 'Labour'), h('td', { class: 'num' }, near(t.labour.total) + ' min'), h('td', { class: 'num' }, near(t.labour.todo) + ' min'),
-        h('td'), h('td'), links ? h('td') : '')))));
+        h('td'), h('td'), links ? h('td') : ''))))));
   }
 
   function batchCard(it) {
@@ -285,10 +285,10 @@ async function planPage(id) {
         h('button', { type: 'button', class: 'danger', disabled: only, title: only ? 'A plan needs at least one batch: delete the plan instead' : '',
           onclick: () => { doc.data.items = doc.data.items.filter(i => i !== it); changed(); route(); } }, 'Remove batch'),
         h('small', {}, 'Locked: changing one ingredient changes the others and the units. Untick to change one alone.')) : '',
-      h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
+      asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Material'), h('th', { class: 'num' }, 'Amount'), drops ? h('th', { class: 'num' }, 'Drops') : '')),
         h('tbody', {}, it.lines.map(l => h('tr', {}, h('td', {}, linkTo('ingredients', l.ingredient_id, l.name), l.kind === 'ingredient' ? '' : h('small', {}, ' ' + l.kind)),
           h('td', { class: 'num' }, material(l, 'amount'), l.unit === 'unit' ? '' : ' ' + l.unit),
-          drops ? h('td', { class: 'num' }, l.drops == null ? '' : material(l, 'drops')) : ''))))),
+          drops ? h('td', { class: 'num' }, l.drops == null ? '' : material(l, 'drops')) : '')))))),
       it.recipe_notes ? fieldRow({ k: 'notes', l: 'Recipe notes', filled: true }, text(it.recipe_notes)) : '',
       notes(it, it.id));
   }

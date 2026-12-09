@@ -400,3 +400,20 @@ nav a.ng:hover:not(.on), nav a.ng.on { background: none; color: var(--accent); }
   header.top .found { left: 8px; right: 8px; width: auto; max-height: 60vh; }
   #main h3 { scroll-margin-top: 64px; }
 }
+
+.stat.nowrap b { white-space: nowrap; font-size: 18px; } /* a date, whole, in the narrowest tile */
+/* phones: each row of a read-only table is a card, so no column is off screen; sortable headings stay, as a line of words */
+@media (max-width: 700px) {
+  .tw.cards table, .tw.cards thead, .tw.cards tbody, .tw.cards tbody tr { display: block; width: 100%; }
+  .tw.cards thead tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .tw.cards th { display: none; border: 0; position: static; width: auto; }
+  .tw.cards th.sort { display: block; }
+  .tw.cards tbody tr { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .tw.cards tbody tr:last-child { border-bottom: 0; }
+  .tw.cards tbody td { display: flow-root; position: static; width: auto; min-width: 0; max-width: none; white-space: normal; border: 0; padding: 2px 10px; text-align: right; background: transparent; }
+  .tw.cards tbody td::before { content: attr(data-label); float: left; margin-right: 12px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+  .tw.cards tbody td:first-child, .tw.cards tbody td.grip + td { text-align: left; font-weight: 700; }
+  .tw.cards tbody td:first-child::before, .tw.cards tbody td.grip + td::before { content: none; }
+  .tw.cards tbody td:empty { display: none; }
+  .tw.cards tbody td.grip { float: left; padding-right: 0; }
+}
