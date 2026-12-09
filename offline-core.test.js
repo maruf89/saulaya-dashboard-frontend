@@ -15,9 +15,10 @@ for (const [m, p] of [['POST', '/files'], ['POST', '/saulaya/plans/12/make'], ['
   ['PATCH', '/saulaya/users/abc'], ['POST', '/saulaya/site/publish'], ['POST', '/saulaya/site/preview'], ['PUT', '/saulaya/plugins/label-layout/settings'],
   ['POST', '/saulaya/rebuild-batches'], ['POST', '/saulaya/sell/report'], ['POST', '/auth/login'],
   ['POST', '/saulaya/plans'], ['POST', '/saulaya/make-batch'], ['POST', '/saulaya/make-blend'], ['PUT', '/saulaya/site/menus'], ['POST', '/saulaya/site/entries'],
+  ['POST', '/saulaya/social/posts'], ['POST', '/saulaya/social/posts/4/retry'], ['PUT', '/saulaya/social/posts/4'], ['DELETE', '/saulaya/media/abc'], ['POST', '/saulaya/social/connect'],
   ['POST', '/saulaya/sell/delete-order'], ['POST', '/saulaya/sell/done-order'], ['POST', '/saulaya/sell/edit-order'], ['POST', '/saulaya/sell/order']]) assert.strictEqual(blockedReason(m, p), 'Needs a connection', m + ' ' + p);
 for (const [m, p] of [['PATCH', '/items/ingredients/3'], ['POST', '/items/products'], ['DELETE', '/items/products/4'], ['PUT', '/saulaya/plans/12'],
-  ['GET', '/files/abc'], ['PUT', '/saulaya/plans/12'], ['POST', '/saulaya/plans/12/notes'], ['GET', '/saulaya/users'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
+  ['GET', '/files/abc'], ['PUT', '/saulaya/plans/12'], ['POST', '/saulaya/plans/12/notes'], ['GET', '/saulaya/users'], ['GET', '/saulaya/media'], ['GET', '/saulaya/social/posts'], ['POST', '/saulaya/sell/adjust'], ['POST', '/saulaya/sell/add-stock']]) assert.strictEqual(blockedReason(m, p), null, m + ' ' + p);
 
 // server clock
 const dev = Date.parse('2026-12-07T10:00:00Z');

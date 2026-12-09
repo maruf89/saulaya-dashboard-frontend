@@ -9,6 +9,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `app.js` | Login, menu by role, the generic list/edit screens for purchases, recipes, products and so on, Overview, Costs, History |
 | `sell.js` | The sales calculator: **Sell** (Sale and Today screens, with Quick sell), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), the make-a-batch form |
 | `users.js` | The **Users** page |
+| `website.js`, `media.js` | Website: pages, posts, menus, the look, and product pictures (`website.js`); the **Media** library, the picture chooser and **Social** posting (`media.js`) |
 | `plans.js` | The **Batches** page (plans, one-off batches, batches made) and **Plan batch** (also on Stock) |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
 | `offline-core.js`, `outbox.js`, `offline.js`, `offline-ui.js` | Working offline: helpers, the queue of changes made offline, the data cache and the writes (`offline.js`), the status bar and sync list (`offline-ui.js`). `node offline-core.test.js`, `node outbox.test.js`, `node offline.test.js` check them |
@@ -29,7 +30,9 @@ This only hides things. The API refuses anything a role may not do (see `../back
 
 ## Website screens
 
-Pages, posts, menus and the site's look, for admins and editors (`website.js`). The writing box is `editor.bundle.js`, built from `../website/editor`: do not edit it by hand. Pictures are shrunk in the browser before upload. See [`../website/README.md`](../website/README.md).
+Pages, posts, menus and the site's look, for admins and editors (`website.js`). The writing box is `editor.bundle.js`, built from `../website/editor`: do not edit it by hand. Pictures are shrunk in the browser before upload.
+
+**Media** (`media.js`) is the library of every picture and video: search, add several at once, a file's name and description, and where it is used. A file still used by a product, page, post or social post cannot be deleted. Everywhere a picture is needed (the editor's Image button, covers, product galleries, social posts) opens the same chooser, so nothing is uploaded twice. **Social** writes a post once and sends it to Instagram and Facebook now or later (set-up steps in [`../backend/README.md`](../backend/README.md)). See also [`../website/README.md`](../website/README.md).
 
 ## Local preview
 
@@ -62,6 +65,6 @@ The dashboard is an installable web app: no app store, no registration. **Androi
 
 - **Opened before, or fetched after login:** every list, the stock, Sell's products and the views are saved on the phone when you log in; a record page (a recipe, an ingredient) is saved once you have opened it. A grey bar at the top says "Offline" and how old the data on screen is.
 - **Changes made offline** (editing, adding or deleting a record, a stock count, a sale in Sell) wait on the phone and are sent by themselves when the connection is back. The bar counts them; tap it for the list. **Newest wins by the time the change was made:** if someone changed the same field after you did, their value stays and the list says so (and History › Revert can put either back). A stock count is added as a difference against the stock when it syncs, and its note says when it was counted.
-- **Not offline:** picture uploads, the website screens, new plans, one-off batches and "Mark as made", users, Label Layout, Report, and the Sell page's edit/delete/mark-done on an old sale. They say "Needs a connection".
+- **Not offline:** picture uploads, the website screens (pages, Media, Social), new plans, one-off batches and "Mark as made", users, Label Layout, Report, and the Sell page's edit/delete/mark-done on an old sale. They say "Needs a connection".
 - **Logging out** with changes waiting asks first; they stay on the phone, under that login, and are sent after the next login.
 - The cache is removed on logout, and never shared between logins on the same phone.

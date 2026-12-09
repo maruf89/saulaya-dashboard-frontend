@@ -1297,7 +1297,7 @@ async function searchEntries(groups, early) {
   const add = (page, label, sub) => { name[page] = label; entries.push({ label, sub, href: '#/' + page }); };
   for (const [group, items] of groups) for (const [p, label] of items) add(p, label, items.length === 1 ? 'Page' : group);
   for (const [p, label] of [['sales', 'Sales'], ['skus', 'SKUs'], ['adjustments', 'Adjustments']]) if (canOpen(p)) add(p, label, 'Page');
-  if (canOpen('web')) for (const [p, label] of [['web/posts', 'Posts'], ['web/menus', 'Menus'], ['web/site', 'Look & publish']]) add(p, label, 'Website');
+  if (canOpen('web')) for (const [p, label] of [['web/posts', 'Posts'], ['web/media', 'Media'], ['web/social', 'Social'], ['web/menus', 'Menus'], ['web/site', 'Look & publish']]) add(p, label, 'Website');
   for (const [page, title, editors] of SECTIONS)
     if (canOpen(page.split('/')[0]) && (!editors || isEditor())) entries.push({ label: title, sub: name[page], href: `#/${page}?section=${encodeURIComponent(title)}` });
   early([...entries]); // pages and sections are found at once, while the SKUs are still on their way

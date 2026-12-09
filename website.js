@@ -33,12 +33,7 @@ function thumb(id, width = 600) {
   }).catch(e => { thumbs.delete(key); throw e; }));
   return thumbs.get(key);
 }
-const thumbImg = (id, cls = 'thumb') => { const img = h('img', { class: cls, alt: '' }); thumb(id).then(src => { img.src = src; }).catch(() => { img.alt = 'missing'; }); return img; };
-const pickPictures = (multiple, done) => {
-  const i = h('input', { type: 'file', accept: 'image/*', multiple });
-  i.addEventListener('change', () => done([...i.files]));
-  i.click();
-};
+const thumbImg = (id, cls = 'thumb', width = 600) => { const img = h('img', { class: cls, alt: '' }); thumb(id, width).then(src => { img.src = src; }).catch(() => { img.alt = 'missing'; }); return img; };
 
 // The gallery on a product (every size) or on a SKU (that size only). Changes are saved at once.
 async function picturePanel(productId, sku) {
@@ -59,13 +54,16 @@ async function picturePanel(productId, sku) {
     }));
     if (!rows.length) grid.replaceChildren(h('p', { class: 'muted' }, sku ? 'No picture for this size: the product’s pictures are shown.' : 'No pictures yet.'));
   }
-  const add = async files => {
+  // files: new ones to upload; chosen: library files (their description starts the English one)
+  const add = async (files, chosen = []) => {
+    if (!files.length && !chosen.length) return; // the chooser was cancelled
     const have = await api(`/items/product_images?limit=1&sort=-sort&fields=sort&filter[product_id][_eq]=${encodeURIComponent(productId)}`);
     let sort = have[0]?.sort || 0;
     for (const [n, f] of files.entries()) {
       note(`Uploading ${n + 1} of ${files.length}…`);
       await api('/items/product_images', { method: 'POST', body: { product_id: productId, sku: sku || null, file: await uploadPicture(f), sort: ++sort } });
     }
+    for (const f of chosen) await api('/items/product_images', { method: 'POST', body: { product_id: productId, sku: sku || null, file: f.id, sort: ++sort, alt_en: f.description || null } });
     await load(); note('Pictures added');
   };
   new Sortable(grid, { handle: '.grip', animation: 150, onEnd: () => run(async () => {
@@ -75,7 +73,7 @@ async function picturePanel(productId, sku) {
   const card = h('div', { class: 'card', ondragover: e => e.preventDefault(), ondrop: e => { e.preventDefault(); run(() => add([...e.dataTransfer.files].filter(f => f.type.startsWith('image/')))); } },
     h('h3', { style: 'margin-top:0' }, sku ? 'Pictures of this size' : 'Pictures'),
     h('p', { class: 'hint' }, 'The first one is the main picture. Saved at once, no need to press Save. You can also drop files here.'),
-    grid, h('div', { class: 'actions' }, wbtn('+ Add pictures', () => pickPictures(true, files => run(() => add(files))))));
+    grid, h('div', { class: 'actions' }, wbtn('+ Add pictures', () => run(async () => add([], await chooseMedia({ multiple: true, type: 'image' }))))));
   return card;
 }
 
@@ -187,10 +185,10 @@ async function entryPage(type, id) {
       if (ed.state.selection.empty && !ed.isActive('link')) ed.chain().focus().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href: url } }] }).run();
       else ed.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
     };
-    const picture = () => pickPictures(true, async files => {
-      try { for (const f of files) editors[lang].chain().focus().insertContent({ type: 'image', attrs: { file: await uploadPicture(f) } }).run(); }
-      catch (e) { note(e.message, true); }
-    });
+    const picture = async () => { // all at once: each inserted picture is selected, and the next would replace it
+      const got = await chooseMedia({ multiple: true, type: 'image' });
+      if (got.length) editors[lang].chain().focus().insertContent(got.map(f => ({ type: 'image', attrs: { file: f.id, alt: f.description || '' } }))).run();
+    };
     const block = h('select', { class: 'blockpick', 'aria-label': 'Insert a block', onchange: () => {
       const kind = block.value; block.value = '';
       const spec = BLOCK_FORMS[kind];
@@ -234,10 +232,10 @@ async function entryPage(type, id) {
   const date = h('input', { type: 'datetime-local', value: model.published_at ? toLocal(model.published_at) : '', onchange: () => { model.published_at = date.value ? new Date(date.value).toISOString() : null; changed(); } });
   const coverBox = h('div', { class: 'coverbox' });
   const drawCover = () => coverBox.replaceChildren(...(model.cover ? [thumbImg(model.cover, 'preview')] : []),
-    h('div', { class: 'actions' }, wbtn(model.cover ? 'Change' : 'Choose picture', () => pickPictures(false, async ([f]) => {
-      if (!f) return;
-      try { model.cover = await uploadPicture(f); drawCover(); changed(); } catch (e) { note(e.message, true); }
-    })), model.cover ? wbtn('Remove', () => { model.cover = null; drawCover(); changed(); }) : ''));
+    h('div', { class: 'actions' }, wbtn(model.cover ? 'Change' : 'Choose picture', async () => {
+      const [f] = await chooseMedia({ type: 'image' });
+      if (f) { model.cover = f.id; drawCover(); changed(); }
+    }), model.cover ? wbtn('Remove', () => { model.cover = null; drawCover(); changed(); }) : ''));
   drawCover();
 
   const forget = () => { clearTimeout(timer); try { localStorage.removeItem(KEY); } catch { /* private mode */ } };
@@ -346,8 +344,8 @@ async function siteSettingsPage() {
 // #/web/pages  #/web/posts  #/web/page/3  #/web/post/new  #/web/menus  #/web/site
 async function webPage(what, id) {
   if (what === 'page' || what === 'post') return entryPage(what, id || 'new');
-  const here = ['posts', 'menus', 'site'].includes(what) ? what : 'pages';
-  const tabs = h('div', { class: 'tabs' }, [['pages', 'Pages'], ['posts', 'Posts'], ['menus', 'Menus'], ['site', 'Look & publish']]
+  const here = ['posts', 'media', 'social', 'menus', 'site'].includes(what) ? what : 'pages';
+  const tabs = h('div', { class: 'tabs' }, [['pages', 'Pages'], ['posts', 'Posts'], ['media', 'Media'], ['social', 'Social'], ['menus', 'Menus'], ['site', 'Look & publish']]
     .map(([k, label]) => h('a', { class: 'tab' + (k === here ? ' on' : ''), 'aria-current': k === here ? 'page' : null, href: '#/web/' + k }, label)));
-  return [tabs, await (here === 'menus' ? menusPage() : here === 'site' ? siteSettingsPage() : entryList(here === 'posts' ? 'post' : 'page'))];
+  return [tabs, await (here === 'menus' ? menusPage() : here === 'site' ? siteSettingsPage() : here === 'media' ? mediaPage() : here === 'social' ? socialPage() : entryList(here === 'posts' ? 'post' : 'page'))];
 }
