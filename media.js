@@ -125,17 +125,36 @@ function connectCard(status, reload) {
       : wbtn('Connect', async () => { try { await api('/saulaya/social/connect', { method: 'POST', body: { token: token.value } }); note('Connected'); reload(); } catch (e) { note(e.message, true); } }, { class: 'primary' })));
 }
 
+// Instagram and Facebook have no real formatting: bold and italic are look-alike letters from Unicode.
+// They do not search well and screen readers read them badly, so keep them to a word or two. Accented letters stay plain.
+const STYLES = { bold: [0x1D5D4, 0x1D5EE, 0x1D7EC], italic: [0x1D608, 0x1D622, null] };
+const styled = (text, kind) => [...text].map(c => {
+  const [up, low, dig] = STYLES[kind], n = c.codePointAt(0);
+  return n >= 65 && n <= 90 ? String.fromCodePoint(up + n - 65) : n >= 97 && n <= 122 ? String.fromCodePoint(low + n - 97) : dig && n >= 48 && n <= 57 ? String.fromCodePoint(dig + n - 48) : c;
+}).join('');
+function styleBar(box, after) {
+  const apply = fn => () => {
+    const [a, b] = [box.selectionStart, box.selectionEnd];
+    if (a === b) return note('Select some text first', true);
+    box.setRangeText(fn(box.value.slice(a, b)), a, b, 'select'); box.focus(); after();
+  };
+  return h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Caption formatting' },
+    wbtn('B', apply(t => styled(t, 'bold')), { title: 'Bold look-alike letters', 'aria-label': 'Bold' }), wbtn('I', apply(t => styled(t, 'italic')), { title: 'Italic look-alike letters', 'aria-label': 'Italic' }),
+    wbtn('• List', apply(t => t.split('\n').map(l => (l.trim() ? '• ' + l.replace(/^[•\-*]\s*/, '') : l)).join('\n')), { title: 'Turn the selected lines into a list' }));
+}
+
 // The composer: write once, choose the networks, post now, schedule, or keep as a draft. editing: an existing post of one network.
-function composer(status, editing, done) {
-  const now = new Date(Date.now() + 3600e3); now.setMinutes(0, 0, 0);
+// init (a new post): { caption, files, entry_id, at } to start from, e.g. a blog post.
+function composer(status, editing, done, init = {}) {
+  const now = init.at ? new Date(init.at) : new Date(Date.now() + 3600e3); if (!init.at) now.setMinutes(0, 0, 0);
   const m = { networks: editing ? [editing.network] : status.has_instagram ? ['instagram', 'facebook'] : ['facebook'], kind: editing?.kind || 'post', ratio: editing?.ratio || '4:5',
-    files: (editing?.files || []).map(f => ({ ...f })) };
-  const caption = h('textarea', { rows: 6, maxlength: 2200, placeholder: 'Write the caption', 'aria-label': 'Caption', oninput: () => count() }, editing?.caption || '');
+    files: (editing?.files || init.files || []).map(f => ({ ...f })) };
+  const caption = h('textarea', { rows: 8, placeholder: 'Write the caption', 'aria-label': 'Caption', oninput: () => count() }, editing?.caption ?? init.caption ?? '');
   const counter = h('p', { class: 'hint' });
   const count = () => {
-    const tags = (caption.value.match(/#[\p{L}\p{N}_]+/gu) || []).length;
-    counter.textContent = `${caption.value.length} / 2200 characters · ${tags} / 30 hashtags`;
-    counter.classList.toggle('warnText', caption.value.length > 2200 || tags > 30);
+    const tags = (caption.value.match(/#[\p{L}\p{N}_]+/gu) || []).length, len = [...caption.value].length;
+    counter.textContent = `${len} / 2200 characters · ${tags} / 30 hashtags`;
+    counter.classList.toggle('warnText', len > 2200 || tags > 30);
   };
   const files = h('div', { class: 'mediagrid shots' });
   const draw = () => {
@@ -166,7 +185,7 @@ function composer(status, editing, done) {
   const submit = async mode => {
     if (busy) return;
     busy = true; el.querySelectorAll('.composeactions button').forEach(x => { x.disabled = true; });
-    const body = { kind: m.kind, ratio: m.ratio, caption: caption.value, files: m.files.map(({ file, alt }) => ({ file, alt })), mode,
+    const body = { entry_id: editing ? undefined : init.entry_id, kind: m.kind, ratio: m.ratio, caption: caption.value, files: m.files.map(({ file, alt }) => ({ file, alt })), mode,
       publish_at: mode === 'schedule' ? (at.value ? new Date(at.value).toISOString() : undefined) : undefined, request_id: requestId };
     try {
       if (editing) await api('/saulaya/social/posts/' + editing.id, { method: 'PUT', body });
@@ -177,46 +196,9 @@ function composer(status, editing, done) {
   const el = h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, editing ? `Change the ${NETWORK[editing.network]} post` : 'New post'),
     h('div', { class: 'grid' }, fieldRow({ l: 'Post to' }, h('div', { class: 'chkrow' }, boxes)), fieldRow({ l: 'Kind' }, kind), fieldRow({ l: 'Shape', hint: 'Instagram crops every picture to this, around its focal point. A story is always full screen (9:16).' }, ratio)),
     h('h4', {}, 'Pictures'), files, h('div', { class: 'actions' }, choose),
-    fieldRow({ l: 'Caption', hint: 'hashtags and @names work as usual; links do not on Instagram' }, caption), counter,
+    fieldRow({ l: 'Caption', hint: 'Hashtags and @names work as usual; links do not on Instagram.' }, h('div', {}, styleBar(caption, count), caption)), counter,
     h('div', { class: 'actions composeactions' }, wbtn(editing ? 'Send now' : 'Post now', () => submit('now'), { class: 'primary' }),
-      h('span', { class: 'muted' }, 'or'), at, wbtn('Schedule', () => submit('schedule')), wbtn('Save as draft', () => submit('draft')), editing ? wbtn('Cancel', done) : ''));
+      h('span', { class: 'muted' }, 'or'), at, wbtn('Schedule', () => submit('schedule')), wbtn('Save as draft', () => submit('draft')), editing ? wbtn('Cancel', () => done(true)) : ''));
   caption.disabled = m.kind === 'story'; count(); draw();
   return el;
-}
-
-const clipText = (s, n = 70) => (s.length > n ? s.slice(0, n) + '…' : s);
-function postsTable(posts, actions) {
-  if (!posts.length) return h('p', { class: 'muted' }, 'Nothing here.');
-  return asCards(h('div', { class: 'tw' }, h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Network', 'Kind', 'Caption', 'Pictures', ''].map(t => h('th', {}, t)))),
-    h('tbody', {}, posts.map(p => h('tr', {}, h('td', {}, when(new Date(p.status === 'sent' ? p.sent_at : p.publish_at))), h('td', {}, NETWORK[p.network]), h('td', {}, p.kind),
-      h('td', {}, clipText(p.caption)), h('td', {}, h('div', { class: 'minis' }, p.files.slice(0, 3).map(f => mediaThumb({ id: f.file, type: f.type }, 'minithumb')), p.files.length > 3 ? `+${p.files.length - 3}` : '')),
-      h('td', {}, h('div', { class: 'actions' }, actions(p)))))))));
-}
-
-async function socialPage() {
-  clearInterval(socialTimer);
-  const status = await api('/saulaya/social/status');
-  const top = h('div'), lists = h('div'), box = h('div');
-  const shown = new Map(); // post id -> its numbers, kept when the lists are redrawn
-  const stats = async (p, out) => { try { const r = await api(`/saulaya/social/posts/${p.id}/stats`); shown.set(p.id, Object.entries(r.stats).map(([k, v]) => `${k} ${v}`).join(' · ') || 'No numbers yet'); } catch (e) { shown.set(p.id, e.message); } out.textContent = shown.get(p.id); };
-  let editing = null;
-  const draw = () => { box.replaceChildren(composer(status, editing, () => { editing = null; draw(); refresh(); })); };
-  const run = (fn, ok) => async () => { try { await fn(); if (ok) note(ok); refresh(); } catch (e) { note(e.message, true); } };
-  const edit = p => wbtn('Change', () => { editing = p; draw(); scrollTo(0, 0); });
-  const del = p => wbtn('Delete', () => confirm('Delete this post?') && run(() => api('/saulaya/social/posts/' + p.id, { method: 'DELETE' }), 'Deleted')(), { class: 'danger' });
-  async function refresh() {
-    let posts;
-    try { posts = await api('/saulaya/social/posts'); } catch (e) { return note(e.message, true); }
-    const of = (...s) => posts.filter(p => s.includes(p.status));
-    lists.replaceChildren(
-      section('Scheduled and drafts', postsTable(of('draft', 'scheduled', 'sending'), p => [p.status === 'draft' ? 'Draft' : p.status === 'sending' ? 'Sending…' : 'Scheduled', p.status === 'sending' ? '' : [edit(p), del(p)]])),
-      section('Failed', postsTable(of('failed'), p => [h('span', { class: 'warnText' }, p.error), wbtn('Try again', run(() => api(`/saulaya/social/posts/${p.id}/retry`, { method: 'POST', body: {} }), 'Sending…')), edit(p), del(p)])),
-      section('Sent', postsTable(of('sent'), p => { const out = h('span', { class: 'muted statline' }, shown.get(p.id) || ''); return [p.permalink ? h('a', { href: p.permalink, target: '_blank', rel: 'noopener' }, 'View ↗') : 'Sent', wbtn('Numbers', () => stats(p, out)), out]; })));
-  }
-  top.append(connectCard(status, () => route()));
-  draw();
-  await refresh();
-  // posts go out by themselves: look again while this page is open
-  socialTimer = setInterval(() => { if (!location.hash.startsWith('#/web/social')) clearInterval(socialTimer); else refresh(); }, 10000);
-  return [h('div', { class: 'bar' }, h('h2', {}, 'Social')), top, box, lists];
 }

@@ -139,7 +139,7 @@ async function entryPage(type, id) {
   const isNew = id === 'new';
   await loadEditor();
   const [saved, products, categories, names] = await Promise.all([
-    isNew ? { type, status: 'draft', published_at: null, cover: null, t: {} } : api('/saulaya/site/entries/' + encodeURIComponent(id)),
+    isNew ? { type, status: 'draft', published_at: hashArgs().get('at'), cover: null, t: {} } : api('/saulaya/site/entries/' + encodeURIComponent(id)),
     api('/items/product_translations?limit=-1&filter[lang][_eq]=en&fields=product_id,name'),
     api('/items/categories?limit=-1&sort=sort_order&fields=id'),
     api('/items/category_translations?limit=-1&filter[lang][_eq]=en&fields=category_id,name'),
@@ -266,7 +266,8 @@ async function entryPage(type, id) {
     h('span', { class: 'sp' }), look, save),
   h('div', { class: 'writer' }, h('div', {}, h('div', { class: 'tabs' }, tabs), warning, WEB_LANGS.map(l => panes[l])),
     h('div', { class: 'card side' }, fieldRow({ l: 'Status' }, status), fieldRow({ l: 'Publish date', hint: 'a later date publishes by itself then; empty = now' }, date),
-      h('label', {}, h('span', { class: 'muted' }, 'Featured image')), coverBox, h('div', { class: 'actions' }, remove)))];
+      h('label', {}, h('span', { class: 'muted' }, 'Featured image')), coverBox, h('div', { class: 'actions' }, remove))),
+    type === 'post' ? (isNew ? h('p', { class: 'hint' }, 'Save the post, then you can share it on Instagram and Facebook from here.') : await postSocial(id)) : ''];
 }
 
 // ---------- menus ----------
@@ -344,8 +345,9 @@ async function siteSettingsPage() {
 // #/web/pages  #/web/posts  #/web/page/3  #/web/post/new  #/web/menus  #/web/site
 async function webPage(what, id) {
   if (what === 'page' || what === 'post') return entryPage(what, id || 'new');
-  const here = ['posts', 'media', 'social', 'menus', 'site'].includes(what) ? what : 'pages';
-  const tabs = h('div', { class: 'tabs' }, [['pages', 'Pages'], ['posts', 'Posts'], ['media', 'Media'], ['social', 'Social'], ['menus', 'Menus'], ['site', 'Look & publish']]
+  if (what === 'social') return socialEditorPage(id || 'new');
+  const here = ['posts', 'media', 'calendar', 'menus', 'site'].includes(what) ? what : 'pages';
+  const tabs = h('div', { class: 'tabs' }, [['pages', 'Pages'], ['posts', 'Posts'], ['calendar', 'Calendar'], ['media', 'Media'], ['menus', 'Menus'], ['site', 'Look & publish']]
     .map(([k, label]) => h('a', { class: 'tab' + (k === here ? ' on' : ''), 'aria-current': k === here ? 'page' : null, href: '#/web/' + k }, label)));
-  return [tabs, await (here === 'menus' ? menusPage() : here === 'site' ? siteSettingsPage() : here === 'media' ? mediaPage() : here === 'social' ? socialPage() : entryList(here === 'posts' ? 'post' : 'page'))];
+  return [tabs, await (here === 'menus' ? menusPage() : here === 'site' ? siteSettingsPage() : here === 'media' ? mediaPage() : here === 'calendar' ? calendarPage() : entryList(here === 'posts' ? 'post' : 'page'))];
 }

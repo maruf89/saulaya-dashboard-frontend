@@ -452,3 +452,18 @@ nav a.ng:hover:not(.on), nav a.ng.on { background: none; color: var(--accent); }
 .shots .shot .actions button { padding: 4px 9px; }
 td .actions a { white-space: nowrap; }
 @media (max-width: 700px) { .composeactions input[type=datetime-local] { flex: 1 1 180px; } .composeactions .muted { display: none; } }
+
+/* calendar */
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.dot.blog { background: #3f8a5a; } .dot.instagram { background: #c13584; } .dot.facebook { background: #1877f2; }
+.legend { margin-left: 12px; }
+.calwrap { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.calhead { font-size: 12px; color: var(--muted); text-align: center; padding: 4px 0; }
+.calday { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 76px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card, #fff); color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.calday.other { opacity: .5; } .calday.today .num { font-weight: 700; text-decoration: underline; } .calday.picked { outline: 2px solid var(--accent); }
+.calday .dots { display: flex; flex-wrap: wrap; gap: 3px; }
+.calitems { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.calitem { display: flex; gap: 10px; align-items: center; text-decoration: none; color: inherit; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.calitem .minithumb { width: 48px; height: 48px; flex: none; }
+@media (max-width: 800px) { .calwrap { grid-template-columns: 1fr; } .calday { min-height: 52px; padding: 4px; } }

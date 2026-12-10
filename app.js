@@ -49,6 +49,22 @@ async function loadNames() {
   names = { products: Object.fromEntries(products.map(p => [p.product_id, p.name])), categories: Object.fromEntries(cats.map(c => [c.category_id, c.name])), skus: skuNames(skus, products) };
 }
 // A SKU or name shown away from its own page links to it, for whoever may open that page. A supplier is only known by name.
+// the recipe a batch was made with: later edits to the recipe do not touch it
+async function batchRecipe(id) {
+  if (!isEditor()) return '';
+  const r = await api(`/saulaya/batches/${id}/recipe`).catch(() => null);
+  if (!r?.ok) return '';
+  if (!r.recipe) return h('div', { class: 'card' }, h('h3', {}, 'Recipe used'), h('p', { class: 'muted' }, 'No recipe was kept for this batch (added stock, or made from a plan). Recalculate gives it the current recipe, once.'));
+  const x = r.recipe, per = x.units_per_batch, money = v => v == null ? '—' : eur.format(v);
+  return h('div', { class: 'card' }, h('h3', {}, 'Recipe used'),
+    h('p', { class: 'muted' }, `Kept as it was when the batch was made: ${per} units per batch. Changing the recipe later does not change this batch.`),
+    h('ul', {}, x.lines.map(l => h('li', {}, linkTo('ingredients', l.id, l.name), ` ${Math.round(l.grams * 100) / 100} per batch`)),
+      h('li', {}, 'Container: ', linkTo('ingredients', x.jar.id, x.jar.name)), x.lid ? h('li', {}, 'Lid: ', linkTo('ingredients', x.lid.id, x.lid.name)) : '',
+      h('li', {}, 'Label: ', linkTo('ingredients', x.label.id, x.label.name), ` × ${x.labels_per_unit} per unit`),
+      h('li', {}, x.labour_minutes == null ? 'Labour: not entered' : `Labour: ${x.labour_minutes} min per batch`)),
+    h('p', {}, `Cost per unit at today's ingredient prices: materials ${money(r.materials)}, labour ${money(r.labour)}`));
+}
+
 const linkTo = (page, id, text = nameOf(page, id)) => id == null || id === '' || !canOpen(page) ? text
   : h('a', { href: `#/${page}/${page === 'suppliers' ? '~' : ''}${encodeURIComponent(id)}`, onclick: e => e.stopPropagation() }, text);
 // table columns that always name another record
@@ -293,6 +309,7 @@ const TABLES = {
     fields: [skuRef, f('made_at', 'dt'), f('quantity', 'n', { hint: 'does not change the ingredients that were taken out' }), f('batch_ref'), f('notes', 'area')],
     defaults: () => ({ made_at: new Date().toISOString() }),
     deleteWarn: 'The units leave the stock. Ingredients the batch already took out are not put back.',
+    panelAfter: true, panel: id => batchRecipe(id),
   },
   skus: {
     title: 'SKUs', pk: 'sku', sort: 'sku', panelAfter: true,
@@ -1297,7 +1314,7 @@ async function searchEntries(groups, early) {
   const add = (page, label, sub) => { name[page] = label; entries.push({ label, sub, href: '#/' + page }); };
   for (const [group, items] of groups) for (const [p, label] of items) add(p, label, items.length === 1 ? 'Page' : group);
   for (const [p, label] of [['sales', 'Sales'], ['skus', 'SKUs'], ['adjustments', 'Adjustments']]) if (canOpen(p)) add(p, label, 'Page');
-  if (canOpen('web')) for (const [p, label] of [['web/posts', 'Posts'], ['web/media', 'Media'], ['web/social', 'Social'], ['web/menus', 'Menus'], ['web/site', 'Look & publish']]) add(p, label, 'Website');
+  if (canOpen('web')) for (const [p, label] of [['web/posts', 'Posts'], ['web/calendar', 'Calendar'], ['web/media', 'Media'], ['web/menus', 'Menus'], ['web/site', 'Look & publish']]) add(p, label, 'Website');
   for (const [page, title, editors] of SECTIONS)
     if (canOpen(page.split('/')[0]) && (!editors || isEditor())) entries.push({ label: title, sub: name[page], href: `#/${page}?section=${encodeURIComponent(title)}` });
   early([...entries]); // pages and sections are found at once, while the SKUs are still on their way
