@@ -410,7 +410,7 @@ async function settingsPage() {
 }
 const NAV = [
   ['Day to day', [['overview', 'Overview'], ['sell', 'Sell'], ['stock', 'Stock'], ['plans', 'Batches'], ['purchases', 'Purchases'], ['report', 'Report']]],
-  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
+  ['Making', [['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['library', 'Library'], ['supplies', 'Supplies'], ['suppliers', 'Suppliers'], ['costs', 'Costs']]],
   ['Catalogue', [['products', 'Products'], ['categories', 'Categories']]],
   ['Website', [['web/pages', 'Website']]],
   ['Admin', [['users', 'Users'], ['history', 'History'], ['settings', 'Settings']]]];
@@ -1278,7 +1278,7 @@ async function route() {
     await loadNames();
     const cfg = TABLES[name];
     const out = name === 'overview' ? await overviewPage() : name === 'costs' ? await costsPage() : name === 'plans' ? await plansPage(id)
-      : name === 'web' ? await webPage(id, location.hash.slice(2).split('?')[0].split('/')[2]) : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
+      : name === 'web' ? await webPage(id, location.hash.slice(2).split('?')[0].split('/')[2]) : name === 'sell' ? await sellPage() : name === 'report' ? await reportPage() : name === 'stock' ? await stockPage() : name === 'users' ? await usersPage(id) : name === 'library' ? await libraryPage(id) : name === 'history' ? await historyPage() : name === 'plugins' ? await pluginsPage(location.hash.slice(2).split('?')[0].split('/').slice(1).map(decodeURIComponent)) : name === 'settings' && !id ? await settingsPage()
       : cfg ? (id ? await (cfg.page ? cfg.page(id) : recordPage(cfg, name, id)) : await listPage(cfg, name)) : [h('p', {}, 'Page not found')];
     if (mine === navId) { main.replaceChildren(...out.flat(Infinity)); Offline.pageDone(); // pages may nest groups of elements
       const asked = hashParam('section');

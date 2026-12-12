@@ -9,6 +9,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 | `app.js` | Login, menu by role, the generic list/edit screens for purchases, recipes, products and so on, Overview, Costs, History |
 | `sell.js` | The sales calculator: **Sell** (Sale and Today screens, with Quick sell), a sale's page, **Report**, **Stock** (Add stock, Adjust stock), the make-a-batch form |
 | `users.js` | The **Users** page |
+| `library.js` | The **Library**: what we know about each ingredient, one text per angle (heat, absorption, life in honey…) with numbered sources; `node library.test.js` checks the text and source numbers |
 | `website.js`, `media.js` | Website: pages, posts, menus, the look, and product pictures (`website.js`); the **Media** library, the picture chooser and **Social** posting (`media.js`) |
 | `plans.js` | The **Batches** page (plans, one-off batches, batches made) and **Plan batch** (also on Stock) |
 | `recipe.js` | The recipe and plan sums; `node recipe.test.js` checks them |
@@ -21,7 +22,7 @@ Plain HTML, CSS and JavaScript: no build step, nothing to install. It talks to t
 
 | Role | Menu |
 |---|---|
-| Admin, Editor | Everything: Overview, Sell, Stock, Batches, Purchases, Report, Recipes, Ingredients, Supplies, Suppliers, Costs, Products, Categories, Website, Users, History (admin only), Settings, Plugins. Sales open from Report, adjustments from Stock, SKUs from their product |
+| Admin, Editor | Everything: Overview, Sell, Stock, Batches, Purchases, Report, Recipes, Ingredients, Library, Supplies, Suppliers, Costs, Products, Categories, Website, Users, History (admin only), Settings, Plugins. Sales open from Report, adjustments from Stock, SKUs from their product |
 | Analyst | Overview (sales and stock only), Report, Stock (list only) |
 | Clerk | Sell |
 | Maker | Batches (read, own notes, mark as made, complete a plan), Stock (list only, no prices) |
