@@ -702,6 +702,10 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
   const [jSku, jQty, jDate, jReason] = [skuSelect(), h('input', { type: 'number', step: 1, required: true }), today(), h('input', { type: 'text', list: 'reasons', maxlength: 100, required: true, placeholder: 'e.g. Gift' })];
   const mSku = h('select', { required: true }, opt('', 'Choose…'), rows.map(s => opt(s.sku, skuLabel(s))));
   const mQty = h('input', { type: 'number', min: 1, step: 1, required: true }), mRef = h('input', { type: 'text', maxlength: 50 });
+  // − and + beside the signed change; the input event tells the form it is a new request
+  const stepJ = (d, label, text) => h('button', { type: 'button', class: 'pill', 'aria-label': label, onclick: () => { d > 0 ? jQty.stepUp() : jQty.stepDown(); jQty.dispatchEvent(new Event('input', { bubbles: true })); } }, text);
+  const jQtyRow = h('div', { class: 'f' }, h('span', {}, 'Change (+/−)'), h('div', { class: 'stepper' }, stepJ(-1, 'One less', '−'), jQty, stepJ(1, 'One more', '+')));
+  jQty.setAttribute('aria-label', 'Change');
   const cards = {
     make: stockForm('make', 'Make a batch', 'Takes the ingredients (waste included), containers and labels for the units made out of stock. Refused if the recipe is incomplete (see Overview).', '/saulaya/make-batch',
       [fieldRow({ l: 'Product' }, mSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Units made' }, mQty), fieldRow({ l: 'Batch ref (optional)' }, mRef))],
@@ -711,7 +715,7 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
         fieldRow({ l: 'Batch ref (optional)' }, aBatch), fieldRow({ k: 'notes', l: 'Notes (optional)' }, aNotes)],
       () => ({ sku: aSku.value, quantity: Number(aQty.value), date: aDate.value, batch_ref: aBatch.value, notes: aNotes.value }), r => `Added. On hand now: ${r.on_hand}`),
     adjust: stockForm('adj', 'Adjust stock', 'Gifts, samples, breakage, recounts. Use a minus to remove.', '/saulaya/sell/adjust',
-      [fieldRow({ l: 'Product' }, jSku), h('div', { class: 'grid two' }, fieldRow({ l: 'Change (+/−)' }, jQty), fieldRow({ l: 'Date' }, jDate)),
+      [fieldRow({ l: 'Product' }, jSku), h('div', { class: 'grid two' }, jQtyRow, fieldRow({ l: 'Date' }, jDate)),
         fieldRow({ l: 'Reason' }, jReason), h('datalist', { id: 'reasons' }, ['Gift', 'Sample', 'Breakage', 'Recount'].map(r => h('option', { value: r })))],
       () => ({ sku: jSku.value, quantity_change: Number(jQty.value), date: jDate.value, reason: jReason.value }), r => `Saved. On hand now: ${r.on_hand}`),
   };
