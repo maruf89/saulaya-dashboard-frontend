@@ -111,6 +111,12 @@ function skuNames(skus, products) {
   for (const k of skus) seen[label(k)] = (seen[label(k)] || 0) + 1;
   return Object.fromEntries(skus.map(k => [k.sku, seen[label(k)] > 1 ? `${label(k)} · ${k.sku}` : label(k)]));
 }
+// What a SKU picker offers: live ones first, the others say what they are, and two that would read the same keep their codes.
+function skuChoices(rows, label) {
+  const text = s => label(s) + (s.status === 'live' ? '' : ` · ${s.status}`), seen = {};
+  for (const s of rows) seen[text(s)] = (seen[text(s)] || 0) + 1;
+  return [...rows].sort((a, b) => (a.status !== 'live') - (b.status !== 'live')).map(s => [s.sku, seen[text(s)] > 1 ? `${text(s)} · ${s.sku}` : text(s)]);
+}
 // shortcut: grams and millilitres are compared as plain numbers (never converted), so the list stays editable
 function labelOrder(lines) {
   const sum = new Map();
@@ -127,4 +133,4 @@ function replaceList(rows, existing, key, order) {
     && Object.entries(w.row).every(([k, v]) => String(v) === String(existing[i][k])));
   return same ? { remove: [], add: [] } : { remove: existing.map(e => e.id), add: want.map(w => w.row) };
 }
-if (typeof module !== 'undefined') module.exports = { skuNames, lineProfit, replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };
+if (typeof module !== 'undefined') module.exports = { skuNames, skuChoices, lineProfit, replaceList, labelOrder, salesOf, lastToMake, recipeBatch, unitFamily, DROPS_PER_ML, planBlock, planItem, planScale, planRatio, planReset, planTotals };

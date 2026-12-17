@@ -153,12 +153,12 @@ function makeSell() {
     tiles.replaceChildren(...[...products].map(([k, list]) => {
       const on = !!cur && productOf(cur) === k;
       return btn('opt' + (on ? ' on' : ''), [h('span', {}, list[0].name), h('i', { 'aria-hidden': 'true' }, on ? '●' : '○')],
-        () => { if (!on) pick(list[0].sku); }, { 'aria-pressed': String(on) });
+        () => { if (!on) pick(skuChoices(list, s => s.size)[0][0]); }, { 'aria-pressed': String(on) });
     }), internal ? btn('opt oneoff' + (picked === ONE_OFF ? ' on' : ''), [h('span', {}, 'One-off item…'), h('i', { 'aria-hidden': 'true' }, picked === ONE_OFF ? '●' : '○')],
       () => pick(ONE_OFF), { 'aria-pressed': String(picked === ONE_OFF) }) : '');
     const same = cur ? products.get(productOf(cur)) || [] : [];
     sizes.parentNode.hidden = same.length < 2;
-    sizes.replaceChildren(...same.map(s => btn(s.sku === picked ? 'on' : '', s.size, () => pick(s.sku), { 'aria-pressed': String(s.sku === picked) })));
+    sizes.replaceChildren(...skuChoices(same, s => s.size).map(([sku, text]) => btn(sku === picked ? 'on' : '', text, () => pick(sku), { 'aria-pressed': String(sku === picked) })));
   }
 
   // ----- the picked item: units, price, gift -----
@@ -383,13 +383,13 @@ function makeSell() {
   async function send(o) {
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
     const [path, body] = payloadFor(o);
+    const neverLeft = navigator.onLine === false;
     let r;
     try { r = await api(path, { method: 'POST', body, signal: ctrl.signal, noQueue: true }); }
     catch (e) {
-      if (e instanceof TypeError) { Object.assign(o, { state: 'queued', error: null }); held = true; return; } // no connection: it waits and goes out when the phone is back online
-      const transient = e.name === 'AbortError' || e instanceof TypeError || e.message === 'Server error';
-      Object.assign(o, { state: 'error', retry: transient, error: e.name === 'AbortError' ? 'Timed out. It may or may not have been saved. Retry is safe.'
-        : e instanceof TypeError ? 'No connection. Retry is safe.' : transient ? 'Server error. Retry is safe.' : 'Not saved: ' + e.message });
+      const tried = o.retry, failed = saleFailure(e, neverLeft);
+      Object.assign(o, failed, { retry: failed.retry || (tried && failed.state === 'queued') }); // an earlier try may have arrived
+      if (o.state === 'queued') held = true; // it waits: the next sync sends it again
       return;
     } finally { clearTimeout(timer); }
     Object.assign(serverStock, r.on_hand || {});
@@ -411,13 +411,13 @@ function makeSell() {
   }
   const retry = o => { o.state = 'queued'; o.error = null; persist(); renderOrders(); pump(); };
   function revert(o) {
-    if (o.state === 'error' && o.retry && !confirm('This change may already have been saved. Check the sales list. Revert anyway?')) return;
+    if (o.retry && !confirm('This change may already have been saved. Check the sales list. Revert anyway?')) return;
     if (!o.confirmed) orders = orders.filter(x => x !== o);
-    else Object.assign(o, { data: clone(o.confirmed), op: 'create', state: 'ok', error: null, warn: null });
+    else Object.assign(o, { data: clone(o.confirmed), op: 'create', state: 'ok', retry: false, error: null, warn: null });
     persist(); renderOrders(); refreshProduct();
   }
   function recreate(o) {
-    if (o.state === 'error' && o.retry && !confirm('This sale may already be saved. Check the sales list first. Continue?')) return;
+    if (o.retry && !confirm('This sale may already be saved. Check the sales list first. Continue?')) return;
     if (!confirmReplace()) return;
     orders = orders.filter(x => x !== o); resetCart(); loadIntoCart(o.data); persist(); renderOrders(); refreshProduct(); show('sell', form);
   }
@@ -679,7 +679,8 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
   draw();
   const list = section('Stock on hand', [rows.length > shownRows.length ? h('p', { class: 'hint' }, `${rows.length - shownRows.length} draft or discontinued item(s) with no stock are hidden.`) : '', body],
     { cls: 'card', head: [h('h3', {}, 'Stock on hand'), h('span', { class: 'sp' }), sortBtn] });
-  const skuSelect = () => h('select', {}, rows.map(s => opt(s.sku, skuLabel(s))));
+  const skuOptions = () => skuChoices(rows, skuLabel).map(([sku, text]) => opt(sku, text));
+  const skuSelect = () => h('select', {}, skuOptions());
   function stockForm(key, title, hint, path, fields, body, okText) {
     const msg = msgEl(), btn = h('button', { class: 'primary', type: 'submit' }, 'Save');
     const f = h('form', { class: 'card', oninput: () => { reqIds[key] = null; }, onsubmit: async ev => {
@@ -700,7 +701,7 @@ async function stockPage(batchOnly) { // true: only the make-a-batch form and th
   const today = () => h('input', { type: 'date', required: true, value: parisToday() });
   const [aSku, aQty, aDate, aBatch, aNotes] = [skuSelect(), h('input', { type: 'number', min: 1, step: 1, required: true }), today(), h('input', { type: 'text', maxlength: 50 }), h('input', { type: 'text', maxlength: 300 })];
   const [jSku, jQty, jDate, jReason] = [skuSelect(), h('input', { type: 'number', step: 1, required: true }), today(), h('input', { type: 'text', list: 'reasons', maxlength: 100, required: true, placeholder: 'e.g. Gift' })];
-  const mSku = h('select', { required: true }, opt('', 'Choose…'), rows.map(s => opt(s.sku, skuLabel(s))));
+  const mSku = h('select', { required: true }, opt('', 'Choose…'), skuOptions());
   const mQty = h('input', { type: 'number', min: 1, step: 1, required: true }), mRef = h('input', { type: 'text', maxlength: 50 });
   // − and + beside the signed change; the input event tells the form it is a new request
   const stepJ = (d, label, text) => h('button', { type: 'button', class: 'pill', 'aria-label': label, onclick: () => { d > 0 ? jQty.stepUp() : jQty.stepDown(); jQty.dispatchEvent(new Event('input', { bubbles: true })); } }, text);

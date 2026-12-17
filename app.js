@@ -331,8 +331,8 @@ const TABLES = {
     defaults: () => ({ status: 'draft', on_website: true }), recipe: productRecipe,
     kids: [
       { table: 'product_translations', fk: 'product_id', title: 'Translations', tabs: 'lang', langs: ['en', 'fr', 'lt'],
-        fields: [f('name'), f('tagline', 'text', { hint: 'one line under the name on the website' }), f('tags', 'text', { hint: 'small labels, separated by commas' }), f('short_description', 'area'), f('full_description', 'area'), f('usage', 'area'),
-          f('benefits', 'area'), f('storage', 'area'), f('seo_title'), f('seo_description', 'area'), f('slug', 'text', { l: 'web address', hint: 'empty = made from the name' })] },
+        fields: [f('name'), f('tagline', 'text', { hint: 'one line under the name on the website' }), f('tags', 'text', { hint: 'small labels, separated by commas' }), f('short_description', 'area'), f('full_description', 'area'),
+          f('usage', 'area', { l: 'the ritual', hint: 'how to take it, shown as a box on the product page' }), f('benefits', 'area'), f('storage', 'area'), f('cautions', 'area', { hint: 'shown at the very bottom of the product page' }), f('seo_title'), f('seo_description', 'area'), f('slug', 'text', { l: 'web address', hint: 'empty = made from the name' })] },
       // what the website prints under Ingredients; separate from the recipe, so it can differ from it
       { table: 'product_label_ingredients', fk: 'product_id', title: 'Label ingredients (shown on the website)', order: 'position', sort: 'position', add: '+ Add Ingredient',
         fields: [ingRef('ingredient_id', 'ingredient')], tool: (kid, box, recipe) => copyFromRecipe(kid, box, recipe) },

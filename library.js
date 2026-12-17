@@ -9,6 +9,8 @@ const ANGLES = [
   ['senses', 'Taste, smell and colour', 'Which compounds you taste and see'],
   ['quality', 'Quality and fakes', 'Common adulteration and how to check'],
   ['origin', 'Origin', 'Where and how it grows, harvest and processing'],
+  ['folklore', 'Folklore', 'Legends, symbols, names and rituals: stories, not evidence'],
+  ['traditions', 'Traditional uses', 'How cultures and eras used it, in kitchens and old medicine'],
   ['myths', 'Myths', 'Popular claims checked against the evidence'],
   ['first_principles', 'First principles', 'Why it behaves as it does, and what nobody knows yet'],
   ['dose', 'Dose reality', 'How much is in a spoon, against what studies use'],
@@ -51,12 +53,14 @@ async function libraryIngredient(id) {
   const sub = [p.latin_name, p.plant_part].filter(Boolean).join(' · ');
   return [h('p', {}, h('a', { href: '#/library' }, '← Library')), h('h2', { style: 'margin-bottom:0' }, ing.name), sub ? h('p', { class: 'muted' }, h('i', {}, sub)) : '',
     p.ingredient_id ? section('Summary for writing', [
-      ['Traditional use', p.traditional_use], ['Research', p.research_summary], ['Post-safe wording (the only text for posts)', p.post_safe_wording], ['Cautions', p.cautions]]
+      ['Traditional use', p.traditional_use], ['Research', p.research_summary], ['Post-safe wording (the only text for posts)', p.post_safe_wording],
+      [`Website highlight (${(p.highlight || '').length}/320 characters; shown on the product page once the profile is reviewed${p.reviewed ? ', and it is' : ', and it is not yet'})`, p.highlight], ['Cautions', p.cautions]]
       .filter(([, v]) => v).map(([k, v]) => h('div', {}, h('h4', {}, k), h('p', {}, v))), { open: false }) : '',
     ANGLES.map(([angle, title, hint]) => {
       const n = byAngle[angle], mine = links.filter(l => n && l.note_id === n.id);
       const badge = h('small', { class: 'muted' }, n?.reviewed ? ' · reviewed' : '');
-      return section(title, angleView(ing.id, angle, n, mine, sources, hint, badge), { head: h('h3', {}, title, badge) });
+      // an angle nobody has written yet starts closed: there is nothing to read, only the button to add a text
+      return section(title, angleView(ing.id, angle, n, mine, sources, hint, badge), { head: h('h3', {}, title, badge), open: !!n });
     })];
 }
 

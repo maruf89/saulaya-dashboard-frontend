@@ -7,8 +7,10 @@ assert.deepStrictEqual(libraryText('A\n  \nB'), [['A'], ['B']], 'a blank line wi
 assert.deepStrictEqual(libraryText('One line\nnext line'), [['One line\nnext line']], 'a single line break stays in its paragraph');
 assert.deepStrictEqual(libraryText('A range [1-2] and [x] stay text'), [['A range [1-2] and [x] stay text']], 'only [number] is a source');
 assert.deepStrictEqual(libraryText(null), [], 'no text, no paragraphs');
-// the same angles, in any order, as the database allows (migration 0017)
-const sql = require('fs').readFileSync(require('path').join(__dirname, '../backend/db/migrations/0017_ingredient_notes.sql'), 'utf8');
+// the same angles, in any order, as the database allows (the newest migration that sets the angle check)
+const fs = require('fs'), dir = require('path').join(__dirname, '../backend/db/migrations');
+const sql = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort().map(f => fs.readFileSync(`${dir}/${f}`, 'utf8'))
+  .filter(t => /angle IN \(/.test(t) && /ingredient_notes/.test(t)).pop();
 const allowed = sql.match(/angle IN \(([^)]*)\)/)[1].match(/'(\w+)'/g).map(s => s.slice(1, -1));
 assert.deepStrictEqual(ANGLES.map(a => a[0]).sort(), allowed.sort(), 'the page and the database list the same angles');
 assert.deepStrictEqual(unsourced('A [1] b [3] c [3] d [7].', [1, 2, 3]), [7], 'a number with no source is reported once');

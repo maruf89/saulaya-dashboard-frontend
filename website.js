@@ -38,7 +38,7 @@ const thumbImg = (id, cls = 'thumb', width = 600) => { const img = h('img', { cl
 // The gallery on a product (every size) or on a SKU (that size only). Changes are saved at once.
 async function picturePanel(productId, sku) {
   const grid = h('div', { class: 'gallerygrid' });
-  const skus = await api(`/items/skus?limit=-1&filter[product_id][_eq]=${encodeURIComponent(productId)}&fields=sku,size_value,size_unit&sort=size_value`);
+  const skus = await api(`/items/skus?limit=-1&filter[product_id][_eq]=${encodeURIComponent(productId)}&fields=sku,size_value,size_unit,status&sort=size_value`);
   const run = async fn => { try { await fn(); } catch (e) { note(e.message, true); } };
   async function load() {
     const q = sku ? `&filter[sku][_eq]=${encodeURIComponent(sku)}` : '';
@@ -47,7 +47,7 @@ async function picturePanel(productId, sku) {
       const patch = body => run(() => api(`/items/product_images/${r.id}`, { method: 'PATCH', body }));
       const alt = WEB_LANGS.map(l => h('input', { value: r['alt_' + l] || '', placeholder: `description (${l.toUpperCase()})`, 'aria-label': `Description in ${l.toUpperCase()}`,
         onchange: e => patch({ ['alt_' + l]: e.target.value || null }), onkeydown: e => { if (e.key === 'Enter') e.preventDefault(); } }));
-      const size = h('select', { 'aria-label': 'Size', onchange: () => patch({ sku: size.value || null }) }, opt('', 'All sizes', !r.sku), skus.map(s => opt(s.sku, `${Number(s.size_value)} ${s.size_unit}`, s.sku === r.sku)));
+      const size = h('select', { 'aria-label': 'Size', onchange: () => patch({ sku: size.value || null }) }, opt('', 'All sizes', !r.sku), skuChoices(skus, s => `${Number(s.size_value)} ${s.size_unit}`).map(([k, text]) => opt(k, text, k === r.sku)));
       return h('div', { class: 'shot', 'data-id': r.id }, thumbImg(r.file), h('span', { class: 'grip' }, '⋮⋮ drag'), size,
         h('details', {}, h('summary', {}, 'Description'), alt),
         wbtn('Remove', () => run(async () => { if (!confirm('Remove this picture from the product?')) return; await api(`/items/product_images/${r.id}`, { method: 'DELETE' }); await load(); }), { class: 'danger' }));

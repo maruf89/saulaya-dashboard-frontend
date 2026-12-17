@@ -5,10 +5,9 @@
 // State: waiting -> sending -> done (then cleared once its whole group is done) | failed | blocked (held behind a failed entry of its group,
 // or one that uses a placeholder id of a failed group).
 (function (core) {
-  const { swapTmp, hasTmp, newTmp } = core;
+  const { swapTmp, hasTmp, newTmp, retryable } = core;
   const uid = () => 'ob-' + newTmp().slice(4);
-  const retryable = e => e instanceof TypeError || (e && ([502, 503, 504].includes(e.status) || e.auth || e.code === 'REQUEST_IN_PROGRESS')); // no connection, the server is down, the login ran out, or the first try of this save is still running: try again later
-  // A 500 is not in that list: it is the database refusing (a rule or trigger), where waiting would hold the whole queue for ever,
+  // A 500 is not retryable (see offline-core.js): it is the database refusing (a rule or trigger), where waiting would hold the whole queue for ever,
   // or the database being unreachable. `later` below asks the server which.
   const LIVE = ['waiting', 'sending', 'failed', 'blocked'];
 
@@ -162,4 +161,4 @@
 
   if (typeof module !== 'undefined') module.exports = { createOutbox };
   else globalThis.createOutbox = createOutbox;
-})(typeof module !== 'undefined' ? require('./offline-core.js') : { swapTmp, hasTmp, newTmp });
+})(typeof module !== 'undefined' ? require('./offline-core.js') : { swapTmp, hasTmp, newTmp, retryable });

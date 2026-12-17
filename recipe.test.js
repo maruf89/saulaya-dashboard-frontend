@@ -131,4 +131,13 @@ console.log('line profit ok');
 const { skuNames } = require('./recipe.js');
 assert.deepStrictEqual(skuNames([{ sku: 'a', product_id: 'p', size_value: '50.0', size_unit: 'g' }, { sku: 'b', product_id: 'p', size_value: 300, size_unit: 'ml' }, { sku: 'c', product_id: 'p', size_value: 300, size_unit: 'ml' }, { sku: 'd', product_id: 'x' }],
   [{ product_id: 'p', name: 'Coffee' }]), { a: 'Coffee (50 g)', b: 'Coffee (300 ml) · b', c: 'Coffee (300 ml) · c', d: 'd' });
+// a picker never offers two SKUs under the same words: the discontinued 106 ml jar holds 110 g, like the 110 g one
+{
+  const { skuChoices } = require('./recipe.js');
+  const rows = [{ sku: 'a-106ml', status: 'discontinued', size: '110 g' }, { sku: 'a-110g', status: 'live', size: '110 g' },
+    { sku: 'b-1', status: 'live', size: '50 g' }, { sku: 'b-2', status: 'live', size: '50 g' }];
+  assert.deepStrictEqual(skuChoices(rows, s => `${s.sku[0]} (${s.size})`), [['a-110g', 'a (110 g)'],
+    ['b-1', 'b (50 g) · b-1'], ['b-2', 'b (50 g) · b-2'], ['a-106ml', 'a (110 g) · discontinued']]);
+}
+
 console.log('sku names ok');

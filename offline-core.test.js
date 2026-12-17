@@ -1,6 +1,6 @@
 // node offline-core.test.js
 const assert = require('assert');
-const { countMovement, mergeSales, changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey } = require('./offline-core.js');
+const { countMovement, mergeSales, changedFields, blockedReason, serverOffset, madeAt, newTmp, swapTmp, isTmp, parseItemPath, writeKind, wantsKey, saleFailure } = require('./offline-core.js');
 
 // changedFields
 assert.deepStrictEqual(changedFields({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', c: null }), { b: 'y' }); // unchanged dropped
@@ -71,5 +71,17 @@ assert.strictEqual(mergeSales([mine], [sale('a', 'queued')], 'a')[0], mine); // 
 assert.deepStrictEqual(ids(mergeSales([mine], [], 'a')), ['a:sending']);
 assert.deepStrictEqual(mergeSales([mine], [], null), []); // the OTHER copy's "sending", since saved there, does not stick here
 assert.deepStrictEqual(ids(mergeSales([], [sale('a', 'sending')], null)), ['a:queued']); // and if that copy is closed mid-send, this one can still send it
+
+// a sale that may only need to wait, or may already be saved, is never written off as "Not saved"
+const fail = (o) => saleFailure(Object.assign(new Error(o.message || 'x'), o));
+for (const e of [new TypeError('fetch'), { status: 401 }, { status: 502 }, { status: 503 }, { status: 504 }, { auth: true, message: 'Signed out' }, { code: 'REQUEST_IN_PROGRESS' }])
+  assert.strictEqual((e instanceof Error ? saleFailure(e) : fail(e)).state, 'queued', JSON.stringify(e));
+assert.strictEqual(saleFailure(new TypeError('fetch')).retry, true); // it may have arrived: editing it must ask first
+assert.deepStrictEqual([fail({ name: 'AbortError' }).state, fail({ name: 'AbortError' }).retry], ['error', true]);
+assert.deepStrictEqual([fail({ status: 500, message: 'Server error' }).state, fail({ status: 500, message: 'Server error' }).retry], ['error', true]);
+assert.deepStrictEqual(fail({ status: 400, message: 'Choose a sku' }), { state: 'error', retry: false, error: 'Not saved: Choose a sku' });
+
+assert.strictEqual(saleFailure(new TypeError('fetch'), true).retry, false); // the phone was offline before sending: it never left
+assert.strictEqual(mergeSales([], [sale('a', 'sending')], null)[0].retry, true); // another copy was mid-send: it may have arrived
 
 console.log('offline core ok');
